@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Cheepify",
+  "short_name": "Cheepify",
+  "version": "0.1.0",
+  "description": "Free, open-source read-aloud. Listen to any article, PDF, Word file or EPUB, with highlighting and voice notes.",
+  "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
+  "action": { "default_title": "Open Cheepify" },
+  "side_panel": { "default_path": "index.html" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["sidePanel", "activeTab", "scripting", "contextMenus", "storage"],
+  "optional_host_permissions": ["<all_urls>"],
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+C" }, "description": "Open Cheepify" }
+  }
+}

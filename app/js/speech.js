@@ -1,0 +1,131 @@
+// Two speech engines behind one interface:
+//   device: the browser's built-in voices (Web Speech API)
+//   kokoro: an open neural voice that runs on this device (opt-in download)
+// Each engine reads S[i], S[i+1], ... and reports progress through hooks.
+
+export const synth = typeof speechSynthesis !== 'undefined' ? speechSynthesis : null;
+
+export function createDeviceEngine(hooks) {
+  let tok = 0, errs = 0, voice = null, rate = 1;
+  return {
+    name: 'device',
+    maxRate: 3,
+    setVoice(v) { voice = v; },
+    setRate(r) { rate = r; },
+    start(S, i) {
+      const t = ++tok;
+      synth.cancel();
+      if (i >= S.length) return hooks.onEnd();
+      const u = new SpeechSynthesisUtterance(S[i]);
+      u.rate = rate;
+      if (voice) { u.voice = voice; u.lang = voice.lang; }
+      u.onend = () => {
+        if (t !== tok) return;
+        errs = 0;
+        if (i >= S.length - 1) return hooks.onEnd();
+        hooks.onSentence(i + 1);
+        this.start(S, i + 1);
+      };
+      u.onerror = e => {
+        if (t !== tok || /interrupted|canceled/.test(e.error)) return;
+        if (++errs > 3) return hooks.onError('The voice stopped responding. Try another voice or reload the page.');
+        hooks.onSentence(i + 1);
+        this.start(S, i + 1);
+      };
+      this.u = u; // keep a reference so Chrome doesn't garbage-collect it mid-sentence
+      setTimeout(() => { if (t === tok) synth.speak(u); }, 20);
+    },
+    pause() { tok++; synth && synth.cancel(); },
+    stop() { tok++; synth && synth.cancel(); },
+  };
+}
+
+// ---------- Kokoro ----------
+export const KOKORO_VOICES = [
+  ['af_heart', 'Heart', 'US'], ['af_bella', 'Bella', 'US'], ['af_nicole', 'Nicole', 'US'], ['af_sarah', 'Sarah', 'US'],
+  ['am_michael', 'Michael', 'US'], ['am_fenrir', 'Fenrir', 'US'], ['am_puck', 'Puck', 'US'], ['am_eric', 'Eric', 'US'],
+  ['bf_emma', 'Emma', 'UK'], ['bf_isabella', 'Isabella', 'UK'], ['bm_george', 'George', 'UK'], ['bm_fable', 'Fable', 'UK'],
+];
+
+let worker = null, ready = null, seq = 0;
+const pending = new Map();
+
+export function kokoroSupported() {
+  // Extension pages can't load the model runtime from a CDN, so Kokoro is web-app only.
+  return typeof Worker !== 'undefined' && !(globalThis.chrome && chrome.runtime && chrome.runtime.id);
+}
+
+export function loadKokoro(onProgress) {
+  if (ready) return ready;
+  worker = new Worker(new URL('./kokoro-worker.js', import.meta.url), { type: 'module' });
+  ready = new Promise((ok, no) => {
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'progress') onProgress && onProgress(data);
+      else if (data.type === 'ready') ok();
+      else if (data.type === 'load-error') { ready = null; no(new Error(data.message)); }
+      else if (data.type === 'audio' || data.type === 'gen-error') {
+        const p = pending.get(data.id);
+        if (!p) return;
+        pending.delete(data.id);
+        data.type === 'audio' ? p.ok(data) : p.no(new Error(data.message));
+      }
+    };
+    worker.onerror = e => { ready = null; no(new Error(e.message || 'Kokoro failed to start')); };
+    worker.postMessage({ type: 'load' });
+  });
+  return ready;
+}
+
+function generate(text, voice, speed) {
+  const id = ++seq;
+  return new Promise((ok, no) => { pending.set(id, { ok, no }); worker.postMessage({ type: 'gen', id, text, voice, speed }); });
+}
+
+export function createKokoroEngine(hooks) {
+  let ctx = null, src = null, tok = 0, voice = 'af_heart', rate = 1, cache = new Map(), S = [];
+  const key = i => `${i}|${voice}|${rate}`;
+  const get = i => {
+    const k = key(i);
+    if (!cache.has(k)) cache.set(k, generate(S[i], voice, rate).then(d => {
+      const buf = ctx.createBuffer(1, d.audio.length, d.sr);
+      buf.copyToChannel(d.audio, 0);
+      return buf;
+    }));
+    return cache.get(k);
+  };
+  const prune = i => { for (const k of cache.keys()) { const n = +k.split('|')[0]; if (n < i - 1 || n > i + 4) cache.delete(k); } };
+  return {
+    name: 'kokoro',
+    maxRate: 2,
+    setVoice(v) { voice = v; cache.clear(); },
+    setRate(r) { rate = r; cache.clear(); },
+    async start(text, i) {
+      const t = ++tok;
+      S = text;
+      if (src) { try { src.onended = null; src.stop(); } catch {} src = null; }
+      ctx = ctx || new AudioContext();
+      if (ctx.state === 'suspended') await ctx.resume();
+      if (i >= S.length) return hooks.onEnd();
+      if (!ready) return hooks.onError('The Kokoro voice is not loaded yet. Turn it on under Voices.');
+      prune(i);
+      hooks.onBusy && hooks.onBusy(!cache.has(key(i)));
+      let buf;
+      try { await ready; buf = await get(i); } catch (e) { if (t === tok) hooks.onError('Kokoro voice failed: ' + e.message); return; }
+      if (t !== tok) return;
+      hooks.onBusy && hooks.onBusy(false);
+      for (let j = i + 1; j <= Math.min(i + 2, S.length - 1); j++) get(j).catch(() => {});
+      src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.onended = () => {
+        if (t !== tok) return;
+        if (i >= S.length - 1) return hooks.onEnd();
+        hooks.onSentence(i + 1);
+        this.start(S, i + 1);
+      };
+      src.start();
+    },
+    pause() { tok++; if (src) { try { src.onended = null; src.stop(); } catch {} src = null; } },
+    stop() { this.pause(); },
+  };
+}

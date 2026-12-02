@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cheepify</title>
+<meta name="description" content="A free, open-source read-aloud app. Drop in a PDF, Word file, EPUB or article and listen.">
+<meta name="theme-color" content="#17181a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-32.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main class="wrap">
+  <section id="home">
+    <h1 class="brand"><img src="icons/icon-192.png" alt="" width="46" height="46">Cheepify</h1>
+    <p class="sub">Drop in a reading and press play. The current sentence stays highlighted, and your place is saved.</p>
+
+    <div class="row ext-only" id="pagerow" hidden>
+      <button class="pill" id="addpage">Add this page</button>
+      <button class="ghost" id="addsel">Add selected text</button>
+    </div>
+
+    <div class="row" style="margin:0 0 12px"><label for="addto" class="lbl">Add to</label><select id="addto" class="field"></select></div>
+    <label class="drop" id="drop" for="file">
+      <strong>Drop a PDF, Word, EPUB or text file</strong>
+      <span class="note">.pdf, .docx, .epub, .txt, .md, .html</span>
+      <span class="pill as-btn">Choose file</span>
+    </label>
+    <input id="file" type="file" multiple accept=".pdf,.docx,.epub,.txt,.md,.markdown,.html,.htm,.xhtml,text/plain,application/pdf,application/epub+zip" hidden>
+    <div class="or">or paste text, as much as you like</div>
+    <textarea id="paste" placeholder="Paste an article, chapter or whole book here"></textarea>
+    <div class="row">
+      <input id="ptitle" class="field" type="text" placeholder="Title (optional)">
+      <button class="pill" id="go">Start reading</button>
+    </div>
+    <p class="note web-only" id="linkhint">Want web articles? Install the Cheepify Chrome extension to add any page in one click.</p>
+    <div class="status" id="status" role="status"></div>
+
+    <details>
+      <summary>Cleanup options</summary>
+      <label class="ck"><input type="checkbox" id="oCite" checked> Skip in-text citations, like (Smith, 2019) or [12]</label>
+      <label class="ck"><input type="checkbox" id="oFoot" checked> Skip footnote numbers stuck to words</label>
+      <label class="ck"><input type="checkbox" id="oUrl" checked> Say "link" instead of reading out web addresses</label>
+      <label class="ck"><input type="checkbox" id="oHead" checked> Skip repeated page headers, footers and page numbers (PDF)</label>
+      <label class="ck"><input type="checkbox" id="oRefs" checked> Stop at References, Bibliography or Works Cited</label>
+      <p class="note">These apply when you add a reading.</p>
+    </details>
+    <details id="voicebox">
+      <summary>Voices</summary>
+      <div id="kokorobox">
+        <label class="ck"><input type="checkbox" id="kokoro"> Use the natural Kokoro voices. They run on this device, and the first time you switch them on the model downloads once (about 90 MB).</label>
+        <p class="note" id="kstatus"></p>
+      </div>
+      <ul class="tips">
+        <li><b>iPhone or iPad:</b> Settings, Accessibility, Spoken Content, Voices, English. Download any voice marked Enhanced or Premium, then reload.</li>
+        <li><b>Mac:</b> System Settings, Accessibility, Spoken Content, System voice, Manage Voices. Premium voices are the best ones.</li>
+        <li><b>Windows:</b> Microsoft Edge lists "Natural" online voices, which are very good.</li>
+      </ul>
+      <p class="note" id="vcount"></p>
+    </details>
+    <details>
+      <summary>Backup</summary>
+      <p class="note">Your library lives in this browser. Save a backup to move it to another device or browser.</p>
+      <div class="row"><button class="ghost" id="export">Save backup</button><label class="ghost as-btn" for="importf">Restore backup</label><input id="importf" type="file" accept=".json,application/json" hidden></div>
+    </details>
+
+    <h2>Your readings</h2>
+    <div class="chips" id="chips" role="toolbar" aria-label="Folders"></div>
+    <div class="fbar" id="fbar"></div>
+    <ul class="lib" id="lib"></ul>
+    <p class="foot">Cheepify is free and open source. <a href="https://github.com/ekrash3/cheepify">Source on GitHub</a></p>
+  </section>
+
+  <section id="reader" hidden>
+    <div class="top">
+      <button class="ghost" id="back">&larr; Readings</button>
+      <div class="sz"><button class="ghost" id="gonotes">Notes</button><button class="ghost" id="smaller" aria-label="Smaller text">A&minus;</button><button class="ghost" id="bigger" aria-label="Bigger text">A+</button></div>
+    </div>
+    <h1 id="doctitle"></h1>
+    <article id="art"></article>
+    <section id="notes">
+      <h2 id="ntitle">Notes</h2>
+      <p class="note">Add a note with the note button, by pressing N, or by long-pressing (or right-clicking) any sentence. Each note is bookmarked to its sentence.</p>
+      <div class="row" id="nexp" hidden><button class="ghost" id="ncopy">Copy as Markdown</button><button class="ghost" id="ndl">Download .md</button></div>
+      <ul class="nl" id="nlist"></ul>
+    </section>
+  </section>
+</main>
+
+<div class="sheet" id="sheet" hidden>
+  <div class="sin" role="dialog" aria-modal="true" aria-labelledby="sh">
+    <h3 id="sh">Note</h3>
+    <p class="q" id="nq"></p>
+    <textarea id="ntext" placeholder="Speak or type your note"></textarea>
+    <div class="part" id="npart"></div>
+    <div class="row">
+      <button class="ghost mic" id="nmic" hidden>Dictate</button>
+      <button class="pill" id="nsave">Save note</button>
+      <button class="ghost" id="ncancel">Cancel</button>
+    </div>
+    <p class="note" id="nhint"></p>
+  </div>
+</div>
+
+<div class="player" id="player" hidden>
+  <div class="pin">
+    <input class="seek" id="seek" type="range" min="0" max="0" value="0" aria-label="Position">
+    <div class="meta"><span id="pct">0%</span><span id="left"></span></div>
+    <div class="ctl">
+      <div class="tp">
+        <button class="ib" id="prev" aria-label="Previous sentence"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zM9.5 12 18 6v12z"/></svg></button>
+        <button class="ib play" id="pp" aria-label="Play"><svg viewBox="0 0 24 24"><path id="ppath" d="M8 5v14l11-7z"/></svg></button>
+        <button class="ib" id="next" aria-label="Next sentence"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
+        <button class="ib" id="notebtn" aria-label="Add a note here (N)" title="Add a note here (N)"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H8l-4 4zM7 8v2h10V8zm0 4v2h7v-2z"/></svg></button>
+      </div>
+      <div class="opts">
+        <button class="ghost rate" id="rdown" aria-label="Slower">&minus;</button>
+        <span class="rate" id="rate">1×</span>
+        <button class="ghost rate" id="rup" aria-label="Faster">+</button>
+        <select id="voice" aria-label="Voice"></select>
+      </div>
+    </div>
+    <div class="note" id="pnote">Keep the screen on while listening. Phones pause web audio when locked.</div>
+  </div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "cheepify",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Free, open-source read-aloud web app and Chrome extension.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "npx --yes serve app -l 5173",
+    "build:ext": "node scripts/build-extension.mjs"
+  }
+}

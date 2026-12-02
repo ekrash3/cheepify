@@ -1,0 +1,461 @@
+import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading } from './text.js';
+import { readFile } from './importers.js';
+import * as store from './store.js';
+import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, KOKORO_VOICES } from './speech.js';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const IS_EXT = !!(globalThis.chrome && chrome.runtime && chrome.runtime.id);
+document.querySelectorAll('.ext-only').forEach(e => e.hidden = !IS_EXT);
+document.querySelectorAll('.web-only').forEach(e => e.hidden = IS_EXT);
+
+// ---------- prefs ----------
+const PKEY = 'cheepify.prefs';
+const prefs = Object.assign({ rate: 1, voice: '', fs: 20, folder: 'all', kokoro: false }, (() => { try { return JSON.parse(localStorage.getItem(PKEY)) || {}; } catch { return {}; } })());
+const savePrefs = () => { try { localStorage.setItem(PKEY, JSON.stringify(prefs)); } catch {} };
+const setStatus = (t, err) => { $('status').textContent = t; $('status').className = 'status' + (err ? ' err' : ''); };
+const pnote = t => { $('pnote').textContent = t; };
+const cleanup = () => ({ cite: $('oCite').checked, foot: $('oFoot').checked, url: $('oUrl').checked, head: $('oHead').checked, refs: $('oRefs').checked });
+
+// ---------- library + folders ----------
+let lib = [], folders = [], fmode = '', pendingDel = null;
+async function refresh() {
+  [lib, folders] = await Promise.all([store.listReadings(), store.getFolders()]);
+  renderLib();
+}
+store.onChange(() => { refresh(); if (doc) loadNotes(); });
+
+function renderFolders() {
+  const count = f => lib.filter(d => f === 'all' || (f === '' ? !d.folder : d.folder === f)).length;
+  if (prefs.folder !== 'all' && prefs.folder !== '' && !folders.includes(prefs.folder)) prefs.folder = 'all';
+  const list = [['all', 'All'], ...folders.map(f => [f, f]), ...(lib.some(d => !d.folder) && folders.length ? [['', 'Unfiled']] : [])];
+  $('chips').innerHTML = list.map(([v, l]) => `<button class="chip" data-f="${esc(v)}" aria-pressed="${prefs.folder === v}">${esc(l)}<span class="c">${count(v)}</span></button>`).join('') + '<button class="chip" data-new="1">+ New folder</button>';
+  const sel = prefs.folder !== 'all' && prefs.folder !== '';
+  $('fbar').innerHTML = fmode
+    ? `<input id="fname" type="text" placeholder="Folder name" value="${fmode === 'rename' ? esc(prefs.folder) : ''}" maxlength="60"><button class="pill" id="fok">${fmode === 'rename' ? 'Rename' : 'Create'}</button><button class="ghost" id="fcancel">Cancel</button>`
+    : sel ? `<button class="ghost" id="fren">Rename folder</button><button class="ghost" id="fdel">${pendingDel === 'folder' ? 'Tap again to delete (readings stay)' : 'Delete folder'}</button>` : '';
+  $('addto').innerHTML = '<option value="">No folder</option>' + folders.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('');
+  $('addto').value = sel ? prefs.folder : '';
+  if (fmode) setTimeout(() => $('fname')?.focus(), 0);
+}
+function renderLib() {
+  renderFolders();
+  const f = prefs.folder, shown = lib.filter(d => f === 'all' || (f === '' ? !d.folder : d.folder === f));
+  if (!shown.length) {
+    $('lib').innerHTML = `<li class="empty">${lib.length ? 'Nothing in this folder yet. Pick it under "Add to" before adding a reading, or move one here.' : 'Nothing yet. Add a reading above.'}</li>`;
+    return;
+  }
+  const fopts = v => '<option value="">No folder</option>' + folders.map(x => `<option value="${esc(x)}"${x === v ? ' selected' : ''}>${esc(x)}</option>`).join('');
+  $('lib').innerHTML = shown.map(d => {
+    const pc = Math.round(100 * (d.pos || 0) / Math.max(1, (d.n || 1) - 1)), mins = Math.max(1, Math.round((d.words || 0) / 175));
+    const bits = [`${pc}% read`, `about ${mins} min at 1×`];
+    if (d.notes) bits.push(d.notes + ' note' + (d.notes > 1 ? 's' : ''));
+    if (f === 'all' && d.folder) bits.push(esc(d.folder));
+    return `<li><button class="open" data-id="${esc(d.id)}"><span class="t">${esc(d.title)}</span><span class="m">${bits.join(' · ')}</span><span class="bar"><i style="width:${pc}%"></i></span></button><span class="act">${folders.length ? `<select data-mv="${esc(d.id)}" aria-label="Move to folder">${fopts(d.folder || '')}</select>` : ''}<button class="x${pendingDel === d.id ? ' warn' : ''}" data-del="${esc(d.id)}">${pendingDel === d.id ? 'Sure?' : 'Remove'}</button></span></li>`;
+  }).join('');
+}
+$('chips').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  pendingDel = null;
+  if (b.dataset.new) fmode = 'new'; else { prefs.folder = b.dataset.f; fmode = ''; savePrefs(); }
+  renderLib();
+});
+$('fbar').addEventListener('click', async e => {
+  const id = e.target.id;
+  if (id === 'fcancel') { fmode = ''; renderFolders(); }
+  else if (id === 'fren') { fmode = 'rename'; renderFolders(); }
+  else if (id === 'fok') submitFolder();
+  else if (id === 'fdel') {
+    if (pendingDel !== 'folder') { pendingDel = 'folder'; renderFolders(); return; }
+    const f = prefs.folder; pendingDel = null;
+    for (const d of lib.filter(d => d.folder === f)) await store.patchReading(d.id, { folder: '' }, true);
+    prefs.folder = 'all'; savePrefs();
+    folders = folders.filter(x => x !== f);
+    await store.setFolders(folders);
+  }
+});
+$('fbar').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.id === 'fname') submitFolder();
+  if (e.key === 'Escape') { fmode = ''; renderFolders(); }
+});
+async function submitFolder() {
+  const name = ($('fname').value || '').trim().slice(0, 60);
+  if (!name) return;
+  if (fmode === 'rename') {
+    const old = prefs.folder;
+    if (name !== old && !folders.includes(name)) {
+      for (const d of lib.filter(d => d.folder === old)) await store.patchReading(d.id, { folder: name }, true);
+      prefs.folder = name;
+      folders = folders.map(f => f === old ? name : f);
+      await store.setFolders(folders);
+    }
+  } else if (!folders.includes(name)) { prefs.folder = name; folders = [...folders, name]; await store.setFolders(folders); }
+  fmode = ''; savePrefs(); renderLib();
+}
+$('lib').addEventListener('click', async e => {
+  const o = e.target.closest('[data-id]'), x = e.target.closest('[data-del]');
+  if (o) openDoc(o.dataset.id);
+  if (x) {
+    const id = x.dataset.del;
+    if (pendingDel !== id) { pendingDel = id; renderLib(); return; }
+    pendingDel = null; await store.removeReading(id);
+  }
+});
+$('lib').addEventListener('change', e => { const s = e.target.closest('[data-mv]'); if (s) store.patchReading(s.dataset.mv, { folder: s.value }); });
+
+async function addReading(title, paras, source, url) {
+  if (!paras.length) { setStatus('No readable text found.', true); return; }
+  const r = toReading(title, paras);
+  const meta = { id: store.newId(), title: r.title, folder: $('addto').value, n: r.n, words: r.words, pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '' };
+  try { await store.addReading(meta, r.paras); } catch (e) { setStatus('Could not save: ' + e.message, true); return; }
+  setStatus('');
+  openDoc(meta.id, r.paras, meta);
+}
+
+// ---------- reader ----------
+let doc = null, S = [], spans = [], cum = [], cur = 0, playing = false;
+async function openDoc(id, paras, meta) {
+  meta = meta || lib.find(d => d.id === id);
+  if (!meta) return;
+  stopAll();
+  paras = paras || await store.getText(id);
+  doc = { ...meta };
+  S = paras.flat();
+  if (!S.length) { setStatus('That reading is empty.', true); return; }
+  let k = 0;
+  $('art').innerHTML = paras.map(p => '<p>' + p.map(s => `<span data-i="${k++}">${esc(s)} </span>`).join('') + '</p>').join('');
+  spans = [...$('art').querySelectorAll('span')];
+  cum = []; let w = 0; for (const s of S) { cum.push(w); w += s.split(/\s+/).length; } cum.push(w);
+  $('doctitle').textContent = doc.title;
+  $('seek').max = Math.max(0, S.length - 1);
+  $('home').hidden = true; $('reader').hidden = false; $('player').hidden = false;
+  cur = Math.min(doc.pos || 0, S.length - 1);
+  window.scrollTo(0, 0); mark(true); setTimeout(() => mark(true), 80);
+  showRate(); loadNotes();
+}
+function mark(scroll) {
+  spans.forEach((s, i) => { s.classList.toggle('cur', i === cur); s.classList.toggle('done', i < cur); });
+  $('seek').value = cur;
+  const tot = cum[cum.length - 1] || 1;
+  $('pct').textContent = Math.round(100 * cum[cur] / tot) + '%';
+  const m = Math.round((tot - cum[cur]) / (175 * effRate()));
+  $('left').textContent = m < 1 ? 'under a minute left' : m + ' min left';
+  if (scroll && spans[cur]) {
+    const r = spans[cur].getBoundingClientRect(), bot = innerHeight - $('player').offsetHeight - 20;
+    if (r.top < 20 || r.bottom > bot) spans[cur].scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  }
+  queuePos();
+}
+let posT = null;
+function queuePos() { if (!doc) return; doc.pos = cur; clearTimeout(posT); posT = setTimeout(flushPos, 1500); }
+function flushPos() { clearTimeout(posT); if (doc) store.patchReading(doc.id, { pos: doc.pos, updated: Date.now() }, true).catch(() => {}); }
+
+// ---------- engines ----------
+const hooks = {
+  onSentence(i) { cur = i; mark(true); },
+  onEnd() { cur = S.length - 1; playing = false; icon(); releaseLock(); mark(); flushPos(); pnote('Finished.'); },
+  onError(msg) { playing = false; icon(); releaseLock(); pnote(msg); },
+  onBusy(b) { if (b) pnote('Preparing the voice…'); else pnote('Keep the screen on while listening. Phones pause web audio when locked.'); },
+};
+const dev = createDeviceEngine(hooks);
+const kok = kokoroSupported() ? createKokoroEngine(hooks) : null;
+const isKokoro = () => prefs.voice.startsWith('k:') && kok && prefs.kokoro;
+const engine = () => isKokoro() ? kok : dev;
+const effRate = () => Math.min(engine().maxRate, prefs.rate);
+
+let lock = null;
+async function grabLock() { try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
+function releaseLock() { try { lock && lock.release(); lock = null; } catch {} }
+function icon() { $('ppath').setAttribute('d', playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5v14l11-7z'); $('pp').setAttribute('aria-label', playing ? 'Pause' : 'Play'); }
+function play() {
+  if (!isKokoro() && !synth) { pnote('This browser has no built-in voices. Try Chrome, Safari or Edge.'); return; }
+  playing = true; icon(); grabLock();
+  engine().setRate(effRate());
+  engine().start(S, cur);
+}
+function pause() { playing = false; icon(); releaseLock(); dev.pause(); kok && kok.pause(); flushPos(); }
+function stopAll() { playing = false; icon(); releaseLock(); dev.stop(); kok && kok.stop(); if (doc) flushPos(); }
+function jump(i) {
+  i = Math.max(0, Math.min(i, S.length - 1));
+  const was = playing;
+  dev.stop(); kok && kok.stop();
+  cur = i; mark(true);
+  if (was) { playing = true; engine().start(S, cur); }
+}
+$('pp').onclick = () => playing ? pause() : play();
+$('prev').onclick = () => jump(cur - 1);
+$('next').onclick = () => jump(cur + 1);
+$('seek').addEventListener('input', e => { cur = +e.target.value; mark(); });
+$('seek').addEventListener('change', e => jump(+e.target.value));
+
+// ---------- speed + voices ----------
+const RATES = [0.75, 0.9, 1, 1.15, 1.25, 1.4, 1.5, 1.75, 2, 2.25, 2.5, 3];
+function showRate() { $('rate').textContent = (+effRate().toFixed(2)) + '×'; if (doc) mark(); }
+function setRate(d) {
+  const list = RATES.filter(r => r <= engine().maxRate);
+  let i = list.findIndex(r => r >= effRate() - 0.001); if (i < 0) i = list.length - 1;
+  i = Math.max(0, Math.min(list.length - 1, i + d));
+  prefs.rate = list[i]; savePrefs(); showRate();
+  engine().setRate(effRate());
+  if (playing) engine().start(S, cur);
+  if (d > 0 && prefs.rate >= engine().maxRate && engine().maxRate < 3) pnote('Kokoro voices top out at 2×. Pick a device voice to go faster.');
+}
+$('rdown').onclick = () => setRate(-1);
+$('rup').onclick = () => setRate(1);
+
+const NOVELTY = /eloquence|bells|bubbles|jester|whisper|zarvox|trinoids|organ|bahh|boing|albert|bad news|good news|wobble|cellos|superstar|junior|ralph|grandma|grandpa|rocko|shelley|reed|sandy|flo\b|eddy|fred/i;
+const vscore = v => (/premium/i.test(v.name) ? 5 : 0) + (/enhanced|natural|neural|online/i.test(v.name) ? 4 : 0) + (/google|microsoft/i.test(v.name) ? 1 : 0) + (v.localService === false ? 1 : 0);
+function buildVoices() {
+  const all = synth ? synth.getVoices() : [], lang = (navigator.language || 'en').slice(0, 2).toLowerCase();
+  let dn; try { dn = new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }); } catch {}
+  const lname = l => { try { return dn ? dn.of(l) : l; } catch { return l; } };
+  const groups = new Map(), best = [], nov = [];
+  for (const v of all) {
+    if (NOVELTY.test(v.name)) { nov.push(v); continue; }
+    const base = (v.lang || '').slice(0, 2).toLowerCase();
+    if (base === lang && vscore(v) >= 4) best.push(v);
+    const g = lname(base) || 'Other';
+    if (!groups.has(g)) groups.set(g, { base, v: [] });
+    groups.get(g).v.push(v);
+  }
+  const sortV = a => a.sort((x, y) => vscore(y) - vscore(x) || x.name.localeCompare(y.name));
+  const opt = v => `<option value="d:${esc(v.name)}">${esc(v.name.replace(/\s*\(.*?\)\s*/g, ' ').trim())} · ${esc(v.lang)}</option>`;
+  let h = '';
+  if (kok && prefs.kokoro) h += '<optgroup label="Natural (Kokoro, on this device)">' + KOKORO_VOICES.map(([id, n, a]) => `<option value="k:${id}">${n} · ${a}</option>`).join('') + '</optgroup>';
+  if (best.length) h += '<optgroup label="Best on this device">' + sortV(best).map(opt).join('') + '</optgroup>';
+  for (const [g, { v }] of [...groups.entries()].sort((a, b) => (b[1].base === lang) - (a[1].base === lang) || a[0].localeCompare(b[0])))
+    h += `<optgroup label="${esc(g)}">` + sortV(v).map(opt).join('') + '</optgroup>';
+  if (nov.length) h += '<optgroup label="Novelty">' + nov.map(opt).join('') + '</optgroup>';
+  $('voice').innerHTML = h || '<option value="">No voices found</option>';
+  $('vcount').textContent = `Found ${all.length} voice${all.length === 1 ? '' : 's'} on this device.`;
+  const vals = [...$('voice').options].map(o => o.value);
+  if (!vals.includes(prefs.voice)) prefs.voice = (kok && prefs.kokoro) ? 'k:af_heart' : best[0] ? 'd:' + sortV(best)[0].name : (vals[0] || '');
+  $('voice').value = prefs.voice;
+  dev.setVoice(all.find(v => 'd:' + v.name === prefs.voice) || null);
+  if (kok && prefs.voice.startsWith('k:')) kok.setVoice(prefs.voice.slice(2));
+  showRate();
+}
+if (synth) { synth.onvoiceschanged = buildVoices; setTimeout(buildVoices, 600); }
+$('voice').onchange = e => { const was = playing; stopAll(); prefs.voice = e.target.value; savePrefs(); buildVoices(); if (was) play(); };
+
+// Kokoro opt-in
+if (!kok) $('kokorobox').hidden = true;
+$('kokoro').checked = !!prefs.kokoro;
+async function enableKokoro() {
+  $('kstatus').textContent = 'Downloading the Kokoro model…';
+  try {
+    await loadKokoro(p => {
+      if (p.status === 'progress' && p.total) $('kstatus').textContent = `Downloading the Kokoro model… ${Math.round(100 * p.loaded / p.total)}%`;
+    });
+    $('kstatus').textContent = 'Kokoro voices are ready. Pick one from the voice menu.';
+  } catch (e) {
+    $('kstatus').textContent = 'Kokoro could not load: ' + e.message;
+  }
+}
+$('kokoro').onchange = () => {
+  prefs.kokoro = $('kokoro').checked;
+  if (prefs.kokoro) { prefs.voice = 'k:af_heart'; enableKokoro(); } else if (prefs.voice.startsWith('k:')) prefs.voice = '';
+  savePrefs(); stopAll(); buildVoices();
+};
+if (kok && prefs.kokoro) enableKokoro();
+
+// ---------- notes ----------
+let notes = [], nAt = 0, nWas = false, noClick = 0, pendNote = null;
+const Rec = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+let rec = null, recOn = false;
+const pctAt = i => Math.round(100 * (cum[i] || 0) / (cum[cum.length - 1] || 1));
+async function loadNotes() { if (!doc) return; notes = await store.notesFor(doc.id); renderNotes(); }
+function renderNotes() {
+  const at = new Set(notes.map(n => n.at));
+  spans.forEach((s, i) => s.classList.toggle('has-note', at.has(i)));
+  $('gonotes').textContent = notes.length ? `Notes · ${notes.length}` : 'Notes';
+  $('ntitle').textContent = notes.length ? `Notes (${notes.length})` : 'Notes';
+  $('nexp').hidden = !notes.length;
+  $('nlist').innerHTML = notes.map(n => `<li><button class="q" data-at="${+n.at}"><b>${pctAt(n.at)}%</b>"${esc(n.quote)}"</button><div class="tx">${esc(n.text)}</div><button class="x${pendNote === n.id ? ' warn' : ''}" data-nd="${esc(n.id)}">${pendNote === n.id ? 'Sure?' : 'Delete'}</button></li>`).join('');
+}
+$('nlist').addEventListener('click', async e => {
+  const q = e.target.closest('[data-at]'), d = e.target.closest('[data-nd]');
+  if (q) jump(+q.dataset.at);
+  if (d) {
+    const id = d.dataset.nd;
+    if (pendNote !== id) { pendNote = id; renderNotes(); return; }
+    pendNote = null;
+    const n = notes.find(x => x.id === id);
+    if (n) await store.deleteNote(n);
+  }
+});
+$('gonotes').onclick = () => $('notes').scrollIntoView({ behavior: 'smooth' });
+function openNote(i, gesture) {
+  if (!doc) return;
+  nAt = Math.max(0, Math.min(i, S.length - 1));
+  nWas = playing; if (playing) pause();
+  $('nq').textContent = S[nAt];
+  $('sh').textContent = `Note at ${pctAt(nAt)}%`;
+  $('ntext').value = ''; $('npart').textContent = '';
+  $('sheet').hidden = false;
+  $('nmic').hidden = !Rec;
+  if (Rec && gesture) { startDict(); $('nhint').textContent = 'Listening. Save when you are done (Cmd or Ctrl+Enter).'; }
+  else { $('ntext').focus(); $('nhint').textContent = Rec ? 'Tap Dictate to speak, or type.' : "Tap the microphone on your keyboard to dictate, or type."; }
+}
+function startDict() {
+  try {
+    rec = new Rec();
+    rec.continuous = true; rec.interimResults = true; rec.lang = navigator.language || 'en-US';
+    rec.onresult = e => {
+      let part = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) { const ta = $('ntext'); ta.value = (ta.value ? ta.value.replace(/\s*$/, ' ') : '') + r[0].transcript.trim(); }
+        else part += r[0].transcript;
+      }
+      $('npart').textContent = part;
+    };
+    rec.onstart = () => { recOn = true; $('nmic').classList.add('on'); $('nmic').textContent = 'Stop dictating'; };
+    rec.onend = () => { recOn = false; $('nmic').classList.remove('on'); $('nmic').textContent = 'Dictate'; };
+    rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { $('nhint').textContent = "Microphone access was blocked. Type, or use your keyboard's microphone."; } };
+    rec.start();
+  } catch { $('nhint').textContent = 'Dictation is not available here. Type your note instead.'; $('ntext').focus(); }
+}
+function stopDict() { return new Promise(ok => { if (!rec || !recOn) return ok(); rec.addEventListener('end', () => ok(), { once: true }); try { rec.stop(); } catch { ok(); } setTimeout(ok, 1500); }); }
+async function closeNote(resume) { await stopDict(); $('sheet').hidden = true; if (resume && nWas) play(); }
+async function saveNote() {
+  await stopDict();
+  const text = ($('ntext').value + ' ' + ($('npart').textContent || '')).trim();
+  if (!text) return closeNote(true);
+  await store.addNote({ id: store.newId(), readingId: doc.id, at: nAt, quote: S[nAt], text, created: Date.now() });
+  closeNote(true);
+}
+$('nsave').onclick = saveNote;
+$('ncancel').onclick = () => closeNote(true);
+$('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeNote(true); });
+$('nmic').onclick = () => recOn ? stopDict() : startDict();
+$('notebtn').onclick = () => openNote(cur, true);
+
+// Tap a sentence to jump; long-press (touch) or right-click to add a note there.
+$('art').addEventListener('click', e => { if (Date.now() < noClick) return; const s = e.target.closest('span[data-i]'); if (s) jump(+s.dataset.i); });
+let lp = null;
+$('art').addEventListener('touchstart', e => { const s = e.target.closest('span[data-i]'); if (!s) return; lp = { s, t: Date.now(), timer: setTimeout(() => s.classList.add('press'), 450) }; }, { passive: true });
+$('art').addEventListener('touchmove', () => { if (lp) { clearTimeout(lp.timer); lp.s.classList.remove('press'); lp = null; } }, { passive: true });
+$('art').addEventListener('touchend', e => {
+  if (!lp) return;
+  const { s, t, timer } = lp; clearTimeout(timer); s.classList.remove('press'); lp = null;
+  if (Date.now() - t >= 450) { e.preventDefault(); noClick = Date.now() + 600; openNote(+s.dataset.i, true); }
+});
+$('art').addEventListener('contextmenu', e => { const s = e.target.closest('span[data-i]'); if (!s) return; e.preventDefault(); if (Date.now() < noClick) return; openNote(+s.dataset.i, true); });
+
+function notesMd() {
+  return `# Notes: ${doc.title}\n\n` + notes.map(n => `## ${pctAt(n.at)}% (sentence ${n.at + 1})\n\n> ${n.quote}\n\n${n.text}\n\n_${new Date(n.created).toLocaleString()}_\n`).join('\n');
+}
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+const safeName = s => (s.replace(/[^\w\- ]+/g, '').trim().slice(0, 60) || 'reading');
+$('ncopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(notesMd()); $('ncopy').textContent = 'Copied'; } catch { $('ncopy').textContent = "Couldn't copy"; }
+  setTimeout(() => $('ncopy').textContent = 'Copy as Markdown', 1800);
+};
+$('ndl').onclick = () => download(safeName(doc.title) + ' - notes.md', notesMd(), 'text/markdown');
+
+// ---------- inputs ----------
+function setFs(d) { prefs.fs = Math.max(15, Math.min(30, prefs.fs + d)); document.documentElement.style.setProperty('--fs', prefs.fs + 'px'); savePrefs(); }
+$('smaller').onclick = () => setFs(-2);
+$('bigger').onclick = () => setFs(2);
+$('back').onclick = () => { stopAll(); doc = null; $('reader').hidden = true; $('player').hidden = true; $('home').hidden = false; refresh(); window.scrollTo(0, 0); };
+document.addEventListener('keydown', e => {
+  if (!$('sheet').hidden) { if (e.key === 'Escape') closeNote(false); else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) saveNote(); return; }
+  if ($('reader').hidden || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'n' || e.key === 'N') { e.preventDefault(); openNote(cur, true); }
+  else if (e.key === ' ') { e.preventDefault(); playing ? pause() : play(); }
+  else if (e.key === 'ArrowRight') jump(cur + 1);
+  else if (e.key === 'ArrowLeft') jump(cur - 1);
+});
+addEventListener('pagehide', flushPos);
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushPos(); });
+
+async function importFiles(files) {
+  for (const f of files) {
+    try { const r = await readFile(f, cleanup(), setStatus); await addReading(r.title, r.paras, 'file'); }
+    catch (e) { setStatus(e.message || 'Could not read that file.', true); }
+  }
+}
+$('file').onchange = e => { importFiles([...e.target.files]); e.target.value = ''; };
+const dz = $('drop');
+['dragenter', 'dragover'].forEach(t => dz.addEventListener(t, e => { e.preventDefault(); dz.classList.add('on'); }));
+['dragleave', 'drop'].forEach(t => dz.addEventListener(t, e => { e.preventDefault(); dz.classList.remove('on'); }));
+dz.addEventListener('drop', e => importFiles([...e.dataTransfer.files]));
+$('go').onclick = () => {
+  const t = $('paste').value.trim();
+  if (!t) { setStatus('Paste some text first.', true); return; }
+  setStatus('Preparing…');
+  setTimeout(async () => {
+    await addReading($('ptitle').value.trim(), finishParas(textToParas(t), cleanup()), 'paste');
+    $('paste').value = ''; $('ptitle').value = '';
+  }, 20);
+};
+$('export').onclick = async () => download(`cheepify-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await store.exportAll()), 'application/json');
+$('importf').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try { const n = await store.importAll(JSON.parse(await f.text())); setStatus(`Restored ${n} reading${n === 1 ? '' : 's'}.`); }
+  catch (err) { setStatus(err.message || 'Could not restore that backup.', true); }
+};
+
+// ---------- extension: read the current page ----------
+async function grabPage(selectionOnly) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab || !/^https?:/.test(tab.url || '')) throw new Error('Open a web page first.');
+  const run = async () => {
+    if (!selectionOnly) await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['vendor/Readability.js'] });
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      args: [selectionOnly],
+      func: sel => {
+        if (sel) return { title: document.title, text: String(getSelection()) };
+        try {
+          const a = new Readability(document.cloneNode(true)).parse();
+          if (a && a.content) return { title: a.title || document.title, html: a.content };
+        } catch {}
+        return { title: document.title, text: document.body.innerText };
+      },
+    });
+    return { ...res.result, url: tab.url };
+  };
+  try { return await run(); }
+  catch {
+    const ok = await chrome.permissions.request({ origins: ['<all_urls>'] });
+    if (!ok) throw new Error('Cheepify needs permission to read this page.');
+    return run();
+  }
+}
+async function addFromPage(selectionOnly) {
+  try {
+    setStatus(selectionOnly ? 'Grabbing your selection…' : 'Reading this page…');
+    const r = await grabPage(selectionOnly);
+    const ps = r.html ? htmlParas(r.html) : textToParas(r.text || '');
+    if (selectionOnly && !ps.length) throw new Error('Select some text on the page first.');
+    await addReading(r.title, finishParas(ps, cleanup()), 'link', r.url);
+  } catch (e) { setStatus(e.message, true); }
+}
+if (IS_EXT) {
+  $('addpage').onclick = () => addFromPage(false);
+  $('addsel').onclick = () => addFromPage(true);
+  // Requests from the right-click menu, handed over by the background script.
+  const takePending = async () => {
+    const { pending } = await chrome.storage.session.get('pending');
+    if (!pending) return;
+    await chrome.storage.session.remove('pending');
+    const ps = pending.html ? htmlParas(pending.html) : textToParas(pending.text || '');
+    await addReading(pending.title, finishParas(ps, cleanup()), 'link', pending.url);
+  };
+  chrome.storage.onChanged.addListener((c, area) => { if (area === 'session' && c.pending && c.pending.newValue) takePending(); });
+  takePending();
+}
+
+// ---------- start ----------
+for (const [k, v] of Object.entries(DEFAULT_CLEANUP)) { const id = 'o' + k[0].toUpperCase() + k.slice(1); if ($(id)) $(id).checked = v; }
+setFs(0); buildVoices(); refresh();
+if (!IS_EXT && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
