@@ -80,7 +80,7 @@ When you change files in `app/`, bump `VERSION` in `app/sw.js` so installed copi
 
 ### Known limits
 
-- Phones stop live web speech when the screen locks. Keep the screen on while listening, or export an MP3. A native iPhone app that keeps reading while locked is planned in [docs/ios-app-plan.md](docs/ios-app-plan.md).
+- Phones stop live web speech when the screen locks. Keep the screen on while listening, or export an MP3. A native iPhone app that reads in Kokoro by default and keeps going while locked is planned in [docs/ios-app-plan.md](docs/ios-app-plan.md).
 - Web pages can't use Siri's voices or voices inside other apps, only the voices the system exposes to the browser.
 - Kokoro isn't available in the extension, because Chrome extensions can't load the model runtime from a CDN.
 - Each browser and device keeps its own library. Use Backup to move readings between them.
