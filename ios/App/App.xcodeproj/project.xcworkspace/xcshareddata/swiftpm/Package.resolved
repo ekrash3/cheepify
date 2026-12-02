@@ -1,6 +1,24 @@
 {
-  "originHash" : "e920dab61d2f45ef1190fe048ee4a317915e4e49639f9877c4d781fb2d4dee14",
+  "originHash" : "0e10bbfd2d48092515b188fa8af9efb4a69503bc553eb4f8a1e3e6f9d42bc36f",
   "pins" : [
+    {
+      "identity" : "onnxruntime-libs",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/csukuangfj/onnxruntime-libs",
+      "state" : {
+        "revision" : "8ebc5ebf92190903c274a7621ba4c96a732335ec",
+        "version" : "1.28.2"
+      }
+    },
+    {
+      "identity" : "sherpa-onnx",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/k2-fsa/sherpa-onnx",
+      "state" : {
+        "revision" : "11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf",
+        "version" : "1.13.8"
+      }
+    },
     {
       "identity" : "swiftlame",
       "kind" : "remoteSourceControl",

@@ -155,12 +155,14 @@ export async function nativePlugins() {
   return { speech: Capacitor.registerPlugin('CheepifySpeech'), app: Capacitor.registerPlugin('App') };
 }
 
+// Kokoro voices (bundled model) first, then every voice iOS offers. `kokoro` is the model's
+// status: { status: 'ready' | 'failed' | 'loading', error }.
 export async function nativeVoices(plugin) {
-  const { voices } = await plugin.voices();
-  return voices.map(v => ({
-    id: v.id, lang: v.lang, quality: v.quality, novelty: v.novelty, localService: true,
-    name: v.name,
-  }));
+  const { voices, kokoro } = await plugin.voices();
+  return {
+    voices: voices.map(v => ({ id: v.id, name: v.name, lang: v.lang, quality: v.quality, backend: v.backend || 'system', novelty: v.novelty, localService: true })),
+    kokoro: kokoro || { status: 'failed', error: '' },
+  };
 }
 
 export function createNativeEngine(plugin, hooks) {
@@ -169,12 +171,15 @@ export function createNativeEngine(plugin, hooks) {
   const q = f => (chain = chain.then(f).catch(e => hooks.onError('The voice failed: ' + (e.message || e))));
   plugin.addListener('sentence', d => hooks.onSentence(d.index));
   plugin.addListener('state', d => hooks.onNativeState(d));
+  let kokoro = false;
   return {
     name: 'native',
-    maxRate: 3,
+    // Kokoro sounds natural up to about 2x; device voices go to 3x.
+    get maxRate() { return kokoro ? 2 : 3; },
+    get isKokoro() { return kokoro; },
     plugin,
     load(S, info) { q(() => plugin.load({ sentences: S, ...info })); },
-    setVoice(v) { q(() => plugin.setVoice({ id: v ? v.id : '' })); },
+    setVoice(v) { kokoro = !!(v && v.backend === 'kokoro'); q(() => plugin.setVoice({ id: v ? v.id : '' })); },
     setRate(r) { q(() => plugin.setRate({ rate: r })); },
     start(S, i) { q(() => plugin.play({ index: i })); },
     seek(i) { q(() => plugin.seek({ index: i })); },

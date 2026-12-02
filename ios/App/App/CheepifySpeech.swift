@@ -46,6 +46,12 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     private var rate: Float = 1       // the UI's 0.75x to 3x
     private var voice: AVSpeechSynthesisVoice?
 
+    // Kokoro (default voice). `kokoroSid` nil means a device voice is selected.
+    private let kokoro = KokoroEngine()
+    private lazy var kplayer = KokoroPlayer(engine: kokoro)
+    private var kokoroSid: Int?
+    private var useKokoro: Bool { kokoroSid != nil && kokoro.status == .ready }
+
     // Sleep timer
     private var sleepUntil: Date?
     private var sleepStopAt: Int?
@@ -63,7 +69,24 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(onInterruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         nc.addObserver(self, selector: #selector(onRouteChange(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
-        DispatchQueue.main.async { self.setupRemoteCommands() }
+        if #available(iOS 17.0, *) {
+            nc.addObserver(self, selector: #selector(onVoicesChanged), name: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil)
+        }
+        nc.addObserver(self, selector: #selector(onEngineConfigChange), name: .AVAudioEngineConfigurationChange, object: nil)
+        kokoro.load()
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.setupRemoteCommands()
+            self.kplayer.onStart = { [weak self] j in
+                guard let self = self else { return }
+                self.index = j
+                self.sentenceStarted()
+            }
+            self.kplayer.onFinish = { [weak self] j in self?.sentenceFinished(j) ?? false }
+            self.kplayer.onSlow = { [weak self] in
+                self?.notifyListeners("kokoroSlow", data: ["rtf": self?.kokoro.rtf ?? 0])
+            }
+        }
     }
 
     // MARK: - JS API
@@ -78,6 +101,9 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             self.halt()
             self.sentences = list
             self.paraEnds = Set(ends)
+            self.kplayer.sentences = list
+            self.kplayer.paraEnds = Set(ends)
+            self.kplayer.invalidate()
             self.title = t
             self.readingId = id
             var acc = 0
@@ -132,6 +158,8 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         let r = Float(call.getDouble("rate") ?? 1)
         DispatchQueue.main.async {
             self.rate = max(0.5, min(3, r))
+            self.kplayer.speed = max(0.7, min(2.0, self.rate))
+            self.kplayer.invalidate()  // what's generated ahead was for the old speed
             self.updateNowPlaying()
             call.resolve()
         }
@@ -140,13 +168,43 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     @objc func setVoice(_ call: CAPPluginCall) {
         let id = call.getString("id") ?? ""
         DispatchQueue.main.async {
-            self.voice = id.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: id)
+            let wasKokoro = self.useKokoro, oldSid = self.kokoroSid, oldVoice = self.voice
+            if id.hasPrefix("kokoro:"), let sid = KokoroVoices.sid(for: String(id.dropFirst(7))) {
+                self.kokoroSid = sid
+                self.kplayer.sid = sid
+            } else {
+                self.kokoroSid = nil
+                self.voice = id.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: id)
+            }
+            let changed = wasKokoro != self.useKokoro || oldSid != self.kokoroSid || oldVoice != self.voice
+            if changed {
+                self.kplayer.invalidate()
+                // Switch mid-reading: pick up again at the current sentence with the new voice.
+                if self.playing {
+                    self.cancelSpeech()
+                    self.paused = false
+                    self.startPlaying(at: self.index, notify: false)
+                }
+            }
             call.resolve()
         }
     }
 
     @objc func voices(_ call: CAPPluginCall) {
-        let list: [[String: Any]] = AVSpeechSynthesisVoice.speechVoices().map { v in
+        // Wait for the Kokoro model to finish loading (its queue is serial) so the answer is final.
+        kokoro.queue.async {
+            DispatchQueue.main.async { self.resolveVoices(call) }
+        }
+    }
+
+    private func resolveVoices(_ call: CAPPluginCall) {
+        var list: [[String: Any]] = []
+        if kokoro.status == .ready {
+            list += KokoroVoices.ordered.map {
+                ["id": "kokoro:" + $0.key, "name": $0.name, "lang": $0.lang, "quality": "kokoro", "backend": "kokoro", "novelty": false]
+            }
+        }
+        list += AVSpeechSynthesisVoice.speechVoices().map { v in
             let q: String
             switch v.quality {
             case .premium: q = "premium"
@@ -155,9 +213,22 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             }
             var novelty = false
             if #available(iOS 17.0, *) { novelty = v.voiceTraits.contains(.isNoveltyVoice) }
-            return ["id": v.identifier, "name": v.name, "lang": v.language, "quality": q, "novelty": novelty]
+            return ["id": v.identifier, "name": v.name, "lang": v.language, "quality": q, "backend": "system", "novelty": novelty]
         }
-        call.resolve(["voices": list])
+        call.resolve(["voices": list, "kokoro": ["status": kokoro.status.rawValue, "error": kokoro.error]])
+    }
+
+    @objc private func onVoicesChanged() {
+        // A voice was downloaded or removed in Settings.
+        DispatchQueue.main.async { self.notifyListeners("voicesChanged", data: [:]) }
+    }
+
+    @objc private func onEngineConfigChange() {
+        // The audio engine stops when the output changes; carry on from the current sentence.
+        DispatchQueue.main.async {
+            guard self.playing, self.useKokoro else { return }
+            self.startPlaying(at: self.index, notify: false)
+        }
     }
 
     /// `minutes`: stop at the end of the sentence playing when the time is up.
@@ -181,7 +252,8 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
 
     @objc func state(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            var out: [String: Any] = ["index": self.index, "playing": self.playing, "id": self.readingId, "loaded": !self.sentences.isEmpty]
+            var out: [String: Any] = ["index": self.index, "playing": self.playing, "id": self.readingId, "loaded": !self.sentences.isEmpty,
+                                      "voice": self.kokoroSid.flatMap { sid in KokoroVoices.all.first { $0.sid == sid }.map { "kokoro:" + $0.key } } ?? (self.voice?.identifier ?? "")]
             if let u = self.sleepUntil { out["sleepUntil"] = u.timeIntervalSince1970 * 1000 }
             if let s = self.sleepStopAt { out["sleepStopAt"] = s }
             // Last position saved natively, in case the app was closed while locked.
@@ -205,7 +277,10 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         activateSession()
         playing = true
         interrupted = false
-        if paused, synth.isPaused {
+        if useKokoro {
+            if paused && kplayer.isPaused { kplayer.resume() } else { synth.stopSpeaking(at: .immediate); kplayer.start(at: index) }
+            paused = false
+        } else if paused, synth.isPaused {
             paused = false
             synth.continueSpeaking()
         } else {
@@ -219,8 +294,10 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     private func pausePlaying(reason: String, notify: Bool = true) {
         guard playing else { return }
         playing = false
-        paused = synth.pauseSpeaking(at: .word)
-        if !paused { cancelSpeech() }
+        if useKokoro { kplayer.pause(); paused = true } else {
+            paused = synth.pauseSpeaking(at: .word)
+            if !paused { cancelSpeech() }
+        }
         savePosition()
         updateNowPlaying()
         if notify { emitState(reason) }
@@ -239,6 +316,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     private func cancelSpeech() {
         current = nil
         if synth.isSpeaking || synth.isPaused { synth.stopSpeaking(at: .immediate) }
+        kplayer.stop()
     }
 
     private func speakCurrent(leadIn: Bool) {
@@ -263,43 +341,55 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     public func speechSynthesizer(_ s: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         DispatchQueue.main.async {
             guard utterance === self.current else { return }
-            if UIApplication.shared.applicationState != .background {
-                self.notifyListeners("sentence", data: ["index": self.index])
-            }
-            self.savePosition()
-            self.updateNowPlaying()
+            self.sentenceStarted()
         }
+    }
+
+    /// Both backends: a sentence (at `index`) started playing.
+    private func sentenceStarted() {
+        if UIApplication.shared.applicationState != .background {
+            notifyListeners("sentence", data: ["index": index])
+        }
+        savePosition()
+        updateNowPlaying()
+    }
+
+    /// Both backends: sentence `j` finished. Handles the end and the sleep timer.
+    /// Returns true when playback should go on to the next sentence.
+    private func sentenceFinished(_ j: Int) -> Bool {
+        guard playing else { return false }
+        let next = j + 1
+        var reason: String?
+        if next >= sentences.count {
+            index = sentences.count - 1
+            reason = "ended"
+        } else {
+            let timeUp = sleepUntil.map { Date() >= $0 } ?? false
+            let reached = sleepStopAt.map { next >= $0 } ?? false
+            index = next
+            if timeUp || reached { reason = "sleep" }
+        }
+        guard let r = reason else { return true }
+        playing = false
+        paused = false
+        current = nil
+        clearSleepState()
+        savePosition()
+        updateNowPlaying()
+        DispatchQueue.main.async {
+            // After the backend has finished its own callback.
+            self.kplayer.stop()
+            self.kplayer.shutdown()
+            self.deactivateSession()
+        }
+        emitState(r)
+        return false
     }
 
     public func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         DispatchQueue.main.async {
             guard utterance === self.current, self.playing else { return }
-            let next = self.index + 1
-            if next >= self.sentences.count {
-                self.index = self.sentences.count - 1
-                self.playing = false
-                self.current = nil
-                self.clearSleepState()
-                self.savePosition()
-                self.updateNowPlaying()
-                self.deactivateSession()
-                self.emitState("ended")
-                return
-            }
-            let timeUp = self.sleepUntil.map { Date() >= $0 } ?? false
-            let reached = self.sleepStopAt.map { next >= $0 } ?? false
-            self.index = next
-            if timeUp || reached {
-                self.playing = false
-                self.current = nil
-                self.clearSleepState()
-                self.savePosition()
-                self.updateNowPlaying()
-                self.deactivateSession()
-                self.emitState("sleep")
-                return
-            }
-            self.speakCurrent(leadIn: true)
+            if self.sentenceFinished(self.index) { self.speakCurrent(leadIn: true) }
         }
     }
 
@@ -481,7 +571,14 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     private func render(_ list: [String], paraEnds ends: Set<Int>, voiceId: String, rate r: Float, name: String) async throws -> URL {
         let es = AVSpeechSynthesizer()
         exportSynth = es
-        let v = voiceId.isEmpty ? voice : AVSpeechSynthesisVoice(identifier: voiceId)
+        // Kokoro by default (same voice as playback); any device voice works too.
+        let kokoroKey = voiceId.hasPrefix("kokoro:") ? String(voiceId.dropFirst(7)) : (voiceId.isEmpty && kokoroSid != nil ? "" : nil)
+        let exportSid: Int? = kokoroKey.flatMap { $0.isEmpty ? kokoroSid : KokoroVoices.sid(for: $0) }
+        if exportSid != nil && kokoro.status != .ready {
+            throw NSError(domain: "Cheepify", code: 3, userInfo: [NSLocalizedDescriptionKey: "The Kokoro voice isn't available: \(kokoro.error)"])
+        }
+        let v = voiceId.isEmpty || exportSid != nil ? voice : AVSpeechSynthesisVoice(identifier: voiceId)
+        let kFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: KokoroEngine.sampleRate, channels: 1, interleaved: false)!
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("cheepify-export-\(UUID().uuidString).caf")
         defer { try? FileManager.default.removeItem(at: tmp) }
         var file: AVAudioFile?
@@ -490,10 +587,19 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
 
         for (i, text) in list.enumerated() {
             if exportCancelled { throw CancellationError() }
-            let u = AVSpeechUtterance(string: text)
-            u.rate = Self.avRate(r)
-            if let v = v { u.voice = v }
-            let buffers = try await renderUtterance(u, with: es)
+            let buffers: [AVAudioPCMBuffer]
+            if let sid = exportSid {
+                let samples = await kokoroSamples(text, sid: sid, speed: r)
+                guard let b = AVAudioPCMBuffer(pcmFormat: kFormat, frameCapacity: AVAudioFrameCount(max(1, samples.count))) else { continue }
+                b.frameLength = AVAudioFrameCount(samples.count)
+                if !samples.isEmpty { samples.withUnsafeBufferPointer { b.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) } }
+                buffers = samples.isEmpty ? [] : [b]
+            } else {
+                let u = AVSpeechUtterance(string: text)
+                u.rate = Self.avRate(r)
+                if let v = v { u.voice = v }
+                buffers = try await renderUtterance(u, with: es)
+            }
             for b in buffers {
                 if file == nil {
                     // Mono float at the voice's sample rate; the file stores 16-bit PCM.
@@ -525,6 +631,13 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         let encoder = try SwiftLameEncoder(sourceUrl: tmp, configuration: LameConfiguration(bitrateMode: .constant(64), quality: .standard), destinationUrl: out)
         try await encoder.encode(priority: .userInitiated)
         return out
+    }
+
+    /// Generates one sentence with Kokoro on its queue (shared with playback, which is paused).
+    private func kokoroSamples(_ text: String, sid: Int, speed: Float) async -> [Float] {
+        await withCheckedContinuation { cont in
+            kokoro.queue.async { cont.resume(returning: self.kokoro.generate(text, sid: sid, speed: speed)) }
+        }
     }
 
     @MainActor

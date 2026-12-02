@@ -6,7 +6,7 @@ It runs as:
 
 - **A web app** you can install on your phone or computer (Add to Home Screen, or Install in Chrome/Edge). Works offline.
 - **A Chrome extension** that opens in the side panel and adds the page you're reading with one click.
-- **An iPhone app** (installed from Xcode) that keeps reading with the screen locked, with play/pause on the lock screen.
+- **An iPhone app** (installed from Xcode) that reads in the natural Kokoro voice by default and keeps reading with the screen locked, with play/pause on the lock screen.
 
 Everything stays on your device. There are no accounts, no servers and no tracking.
 
@@ -38,7 +38,11 @@ Everything stays on your device. There are no accounts, no servers and no tracki
 
 ### Web app
 
-Open the hosted app (GitHub Pages) and install it from your browser:
+Open the hosted app (GitHub Pages) and install it from your browser.
+
+To publish it: make the repo public, enable Pages under Settings, Pages with **Source = GitHub Actions**, then run the **Deploy web app to GitHub Pages** workflow once from the Actions tab. It runs only when started by hand.
+
+Install it from your browser:
 
 - **iPhone / iPad:** Share, then Add to Home Screen.
 - **Android:** the Install prompt, or menu, then Install app.
@@ -46,14 +50,21 @@ Open the hosted app (GitHub Pages) and install it from your browser:
 
 ### iPhone app
 
-The iPhone app wraps the web app with [Capacitor](https://capacitorjs.com) and adds a native player (`ios/App/App/CheepifySpeech.swift`). It holds the whole reading, so it keeps going after the phone locks. You also get lock-screen and AirPods controls, a sleep timer that works while locked, pausing for calls, the Enhanced and Premium iPhone voices, and MP3 export to the Files app.
+The iPhone app wraps the web app with [Capacitor](https://capacitorjs.com) and adds a native player (`ios/App/App/CheepifySpeech.swift`). It holds the whole reading, so it keeps going after the phone locks.
+
+- **Kokoro is the default voice (Heart).** It runs on the phone through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), with 28 English Kokoro voices (US and UK). Every voice iOS offers follows in the menu, Premium and Enhanced first, and voices you download in Settings appear without a restart. Kokoro goes up to 2×; device voices go to 3×.
+- You also get lock-screen and AirPods controls, a sleep timer that works while locked, pausing for calls, and MP3 export to the Files app (Kokoro by default, or any device voice).
+- **The model is bundled in the app**, not downloaded on first launch. It's `kokoro-int8-multi-lang-v1_0` from sherpa-onnx's [tts-models release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models) (Kokoro-82M v1.0, int8, Apache-2.0). Only the English parts are kept, about 143 MB: the model, voices, tokens, the US English lexicon and the English espeak-ng dictionary. `npm run ios` downloads it into `ios/App/App/kokoro/` (gitignored, checksum-pinned) the first time.
+- sherpa-onnx is pinned to **1.13.8**. Its 2.x releases skip any word that's missing from the lexicon, such as names, numbers and much of an academic vocabulary. 1.13.8 falls back to espeak-ng for those words.
 
 You need a Mac with Xcode and a free Apple ID. There's no App Store involved.
 
 ```bash
 npm install
-npm run ios            # copies app/ into the iOS project and opens Xcode
+npm run ios            # fetches the Kokoro model if missing, copies app/ into the iOS project, opens Xcode
 ```
+
+The first Xcode build also downloads sherpa-onnx and onnxruntime (Swift packages, about 50 MB).
 
 1. In Xcode, open Settings, then Accounts, and add your Apple ID. A free Personal Team works.
 2. Select the **App** target, then **Signing & Capabilities**. Set Team to your Personal Team. If Xcode says the bundle ID `com.ekrash.cheepify` is taken, change it to something unique. Background Modes (Audio) is already on.
@@ -64,7 +75,7 @@ npm run ios            # copies app/ into the iOS project and opens Xcode
 
 After changing anything in `app/`, run `npm run sync:ios` (or `npm run ios`) before you build in Xcode.
 
-For better voices, go to Settings, Accessibility, Spoken Content, Voices, English. Download a voice marked Enhanced or Premium, then reopen Cheepify. Siri's own voices aren't available to apps. Kokoro isn't in the iPhone app yet.
+For more device voices, go to Settings, Accessibility, Spoken Content, Voices, English. Download a voice marked Enhanced or Premium, and it appears in Cheepify's menu. Siri's own voices aren't available to apps.
 
 ### Chrome extension
 
@@ -114,7 +125,7 @@ When you change files in `app/`, bump `VERSION` in `app/sw.js` so installed copi
 
 ## Credits
 
-[pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0), [lamejs](https://github.com/zhuker/lamejs) (LGPL-3.0), [mammoth.js](https://github.com/mwilliamson/mammoth.js) (BSD-2-Clause), [JSZip](https://github.com/Stuk/jszip) (MIT), [Readability](https://github.com/mozilla/readability) (Apache-2.0), [Capacitor](https://capacitorjs.com) (MIT), [LAME](https://lame.sourceforge.io) via [SwiftLAME](https://github.com/hidden-spectrum/SwiftLAME) (LGPL, iPhone MP3 export; built from source as a Swift package), [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) and [kokoro-js](https://www.npmjs.com/package/kokoro-js) (Apache-2.0).
+[pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0), [lamejs](https://github.com/zhuker/lamejs) (LGPL-3.0), [mammoth.js](https://github.com/mwilliamson/mammoth.js) (BSD-2-Clause), [JSZip](https://github.com/Stuk/jszip) (MIT), [Readability](https://github.com/mozilla/readability) (Apache-2.0), [Capacitor](https://capacitorjs.com) (MIT), [LAME](https://lame.sourceforge.io) via [SwiftLAME](https://github.com/hidden-spectrum/SwiftLAME) (LGPL, iPhone MP3 export; built from source as a Swift package), [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) and [kokoro-js](https://www.npmjs.com/package/kokoro-js) (Apache-2.0), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and its `kokoro-int8-multi-lang-v1_0` model export (Apache-2.0), [ONNX Runtime](https://onnxruntime.ai) (MIT), [espeak-ng](https://github.com/espeak-ng/espeak-ng) data (GPL-3.0, bundled in the iPhone app's model folder).
 
 ## License
 

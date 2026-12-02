@@ -1,8 +1,6 @@
 name: Deploy web app to GitHub Pages
+# Manual only until the repo is public and Pages is enabled (see README, Web app).
 on:
-  push:
-    branches: [main]
-    paths: ['app/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read

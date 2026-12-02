@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C4EE5B122F00000100CEE001 /* CheepifyKokoro.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5B112F00000100CEE001 /* CheepifyKokoro.swift */; };
+		C4EE5B142F00000100CEE001 /* kokoro in Resources */ = {isa = PBXBuildFile; fileRef = C4EE5B132F00000100CEE001 /* kokoro */; };
+		C4EE5B172F00000100CEE001 /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; productRef = C4EE5B162F00000100CEE001 /* sherpa-onnx */; };
 		C4EE5B022F00000100CEE001 /* CheepifySpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5B012F00000100CEE001 /* CheepifySpeech.swift */; };
 		C4EE5B052F00000100CEE001 /* SwiftLAME in Frameworks */ = {isa = PBXBuildFile; productRef = C4EE5B042F00000100CEE001 /* SwiftLAME */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
@@ -22,6 +25,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		C4EE5B112F00000100CEE001 /* CheepifyKokoro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifyKokoro.swift; sourceTree = "<group>"; };
+		C4EE5B132F00000100CEE001 /* kokoro */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kokoro; sourceTree = "<group>"; };
 		C4EE5B012F00000100CEE001 /* CheepifySpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifySpeech.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
@@ -43,6 +48,7 @@
 			files = (
 				4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */,
 				C4EE5B052F00000100CEE001 /* SwiftLAME in Frameworks */,
+				C4EE5B172F00000100CEE001 /* sherpa-onnx in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -71,6 +77,8 @@
 				9575E846302683BC004C1ED7 /* CapacitorView.swift */,
 				9575E844302683A6004C1ED7 /* App.swift */,
 				C4EE5B012F00000100CEE001 /* CheepifySpeech.swift */,
+				C4EE5B112F00000100CEE001 /* CheepifyKokoro.swift */,
+				C4EE5B132F00000100CEE001 /* kokoro */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				9575E848302683D5004C1ED7 /* SceneDelegate.swift */,
@@ -102,6 +110,7 @@
 			packageProductDependencies = (
 				4D22ABE82AF431CB00220026 /* CapApp-SPM */,
 				C4EE5B042F00000100CEE001 /* SwiftLAME */,
+				C4EE5B162F00000100CEE001 /* sherpa-onnx */,
 			);
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
@@ -135,6 +144,7 @@
 			packageReferences = (
 				D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */,
 				C4EE5B032F00000100CEE001 /* XCRemoteSwiftPackageReference "SwiftLAME" */,
+				C4EE5B152F00000100CEE001 /* XCRemoteSwiftPackageReference "sherpa-onnx" */,
 			);
 			productRefGroup = 504EC3051FED79650016851F /* Products */;
 			projectDirPath = "";
@@ -152,6 +162,7 @@
 			files = (
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
 				50B271D11FEDC1A000F3C39B /* public in Resources */,
+				C4EE5B142F00000100CEE001 /* kokoro in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
@@ -170,6 +181,7 @@
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 				C4EE5B022F00000100CEE001 /* CheepifySpeech.swift in Sources */,
+				C4EE5B122F00000100CEE001 /* CheepifyKokoro.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -377,6 +389,14 @@
 				revision = e8256a8151594f47f103c742f684253c6c44871d;
 			};
 		};
+		C4EE5B152F00000100CEE001 /* XCRemoteSwiftPackageReference "sherpa-onnx" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/k2-fsa/sherpa-onnx";
+			requirement = {
+				kind = exactVersion;
+				version = 1.13.8;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -389,6 +409,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = C4EE5B032F00000100CEE001 /* XCRemoteSwiftPackageReference "SwiftLAME" */;
 			productName = SwiftLAME;
+		};
+		C4EE5B162F00000100CEE001 /* sherpa-onnx */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C4EE5B152F00000100CEE001 /* XCRemoteSwiftPackageReference "sherpa-onnx" */;
+			productName = "sherpa-onnx";
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

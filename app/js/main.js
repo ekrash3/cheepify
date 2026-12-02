@@ -15,7 +15,7 @@ if (NATIVE) document.documentElement.classList.add('native');
 
 // ---------- prefs ----------
 const PKEY = 'cheepify.prefs';
-const prefs = Object.assign({ rate: 1, voice: '', fs: 20, folder: 'all', kokoro: false }, (() => { try { return JSON.parse(localStorage.getItem(PKEY)) || {}; } catch { return {}; } })());
+const prefs = Object.assign({ rate: 1, voice: '', fs: 20, folder: 'all', kokoro: false, nativeKokoro: false }, (() => { try { return JSON.parse(localStorage.getItem(PKEY)) || {}; } catch { return {}; } })());
 const savePrefs = () => { try { localStorage.setItem(PKEY, JSON.stringify(prefs)); } catch {} };
 const setStatus = (t, err) => { $('status').textContent = t; $('status').className = 'status' + (err ? ' err' : ''); };
 const pnote = t => { $('pnote').textContent = t; };
@@ -266,7 +266,10 @@ $('expbtn').onclick = () => {
   if (nat) {
     $('exvoice').innerHTML = $('voice').innerHTML;
     $('exvoice').value = prefs.voice;
-    $('exdesc').textContent = 'Renders the reading with an iPhone voice and saves an MP3 to Files, On My iPhone, Cheepify. Keep Cheepify open until it finishes.';
+    // Same speed as playback, to the nearest option.
+    const opts = [...$('exspeed').options].map(o => +o.value);
+    $('exspeed').value = String(opts.reduce((a, b) => Math.abs(b - effRate()) < Math.abs(a - effRate()) ? b : a));
+    $('exdesc').textContent = 'Renders the reading on this iPhone and saves an MP3 to Files, On My iPhone, Cheepify. Kokoro voices top out at 2×. Keep Cheepify open until it finishes.';
     $('exstatus').textContent = '';
   } else {
     $('exvoice').value = prefs.voice.startsWith('k:') ? prefs.voice.slice(2) : 'af_heart';
@@ -354,7 +357,7 @@ function setRate(d) {
   prefs.rate = list[i]; savePrefs(); showRate();
   engine().setRate(effRate());
   if (playing) engine().start(S, cur);
-  if (d > 0 && prefs.rate >= engine().maxRate && engine().maxRate < 3) pnote('Kokoro voices top out at 2×. Pick a device voice to go faster.');
+  if (d > 0 && prefs.rate >= engine().maxRate && engine().maxRate < 3) pnote('Kokoro tops out at 2×. Pick a device voice to go faster.');
 }
 $('rdown').onclick = () => setRate(-1);
 $('rup').onclick = () => setRate(1);
@@ -363,9 +366,14 @@ const NOVELTY = /eloquence|bells|bubbles|jester|whisper|zarvox|trinoids|organ|ba
 const vkey = v => v.id || v.name; // native voices have stable ids; web voices are keyed by name
 let allVoices = [];
 const vscore = v => (v.quality === 'premium' ? 5 : v.quality === 'enhanced' ? 4 : 0) + (/premium/i.test(v.name) ? 5 : 0) + (/enhanced|natural|neural|online/i.test(v.name) ? 4 : 0) + (/google|microsoft/i.test(v.name) ? 1 : 0) + (v.localService === false ? 1 : 0);
-let natVoices = null;
+let natVoices = null, natKokoro = null;
+const KOKORO_DEFAULT = 'd:kokoro:af_heart';
 function buildVoices() {
-  const all = allVoices = nat ? (natVoices || []) : synth ? synth.getVoices() : [], lang = (navigator.language || 'en').slice(0, 2).toLowerCase();
+  if (nat && !natVoices) { $('voice').innerHTML = '<option value="">Loading voices…</option>'; return; }
+  const every = nat ? (natVoices || []) : synth ? synth.getVoices() : [];
+  const kv = every.filter(v => v.backend === 'kokoro'), all = every.filter(v => v.backend !== 'kokoro');
+  allVoices = every;
+  const lang = (navigator.language || 'en').slice(0, 2).toLowerCase();
   let dn; try { dn = new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }); } catch {}
   const lname = l => { try { return dn ? dn.of(l) : l; } catch { return l; } };
   const groups = new Map(), best = [], nov = [];
@@ -381,23 +389,41 @@ function buildVoices() {
   const qual = v => v.quality === 'premium' ? ' · Premium' : v.quality === 'enhanced' ? ' · Enhanced' : '';
   const opt = v => `<option value="d:${esc(vkey(v))}">${esc(v.name.replace(/\s*\(.*?\)\s*/g, ' ').trim())}${qual(v)} · ${esc(v.lang)}</option>`;
   let h = '';
+  if (kv.length) h += '<optgroup label="Natural (Kokoro)">' + kv.map(v => `<option value="d:${esc(v.id)}">${esc(v.name)} · ${v.lang === 'en-GB' ? 'UK' : 'US'}</option>`).join('') + '</optgroup>';
   if (kok && prefs.kokoro) h += '<optgroup label="Natural (Kokoro, on this device)">' + KOKORO_VOICES.map(([id, n, a]) => `<option value="k:${id}">${n} · ${a}</option>`).join('') + '</optgroup>';
   if (best.length) h += '<optgroup label="Best on this device">' + sortV(best).map(opt).join('') + '</optgroup>';
   for (const [g, { v }] of [...groups.entries()].sort((a, b) => (b[1].base === lang) - (a[1].base === lang) || a[0].localeCompare(b[0])))
     h += `<optgroup label="${esc(g)}">` + sortV(v).map(opt).join('') + '</optgroup>';
   if (nov.length) h += '<optgroup label="Novelty">' + nov.map(opt).join('') + '</optgroup>';
   $('voice').innerHTML = h || '<option value="">No voices found</option>';
-  $('vcount').textContent = `Found ${all.length} voice${all.length === 1 ? '' : 's'} on this device.`;
+  $('vcount').textContent = `Found ${all.length} voice${all.length === 1 ? '' : 's'} on this device` + (kv.length ? `, plus ${kv.length} Kokoro voices.` : '.');
   const vals = [...$('voice').options].map(o => o.value);
-  if (!vals.includes(prefs.voice)) prefs.voice = (kok && prefs.kokoro) ? 'k:af_heart' : best[0] ? 'd:' + vkey(sortV(best)[0]) : (vals[0] || '');
+  const fallback = best[0] ? 'd:' + vkey(sortV(best)[0]) : (vals.find(v => !v.startsWith('d:kokoro:')) || vals[0] || '');
+  // In the iPhone app Kokoro (Heart) is the default voice, once, even if a device voice was saved before.
+  if (nat && kv.length && !prefs.nativeKokoro) { prefs.nativeKokoro = true; prefs.voice = KOKORO_DEFAULT; savePrefs(); }
+  if (!vals.includes(prefs.voice)) prefs.voice = (kok && prefs.kokoro) ? 'k:af_heart' : vals.includes(KOKORO_DEFAULT) ? KOKORO_DEFAULT : fallback;
   $('voice').value = prefs.voice;
-  (nat || dev).setVoice(all.find(v => 'd:' + vkey(v) === prefs.voice) || null);
+  (nat || dev).setVoice(every.find(v => 'd:' + vkey(v) === prefs.voice) || null);
+  if (nat && natKokoro && natKokoro.status === 'failed') {
+    const v = every.find(x => 'd:' + vkey(x) === prefs.voice);
+    pnote(`Kokoro couldn't start (${natKokoro.error || 'unknown error'}), so ${v ? v.name : 'a device voice'} is reading instead.`);
+  }
   if (kok && prefs.voice.startsWith('k:')) kok.setVoice(prefs.voice.slice(2));
   showRate();
 }
-if (nat) nativeVoices(nat.plugin).then(v => { natVoices = v; buildVoices(); }).catch(e => pnote('Could not list voices: ' + e.message));
+const loadNativeVoices = () => nativeVoices(nat.plugin).then(r => { natVoices = r.voices; natKokoro = r.kokoro; buildVoices(); }).catch(e => pnote('Could not list voices: ' + e.message));
+if (nat) {
+  loadNativeVoices();
+  // A voice downloaded in Settings shows up without restarting.
+  nat.plugin.addListener('voicesChanged', loadNativeVoices);
+  nat.plugin.addListener('kokoroSlow', () => pnote('Kokoro is generating slower than it plays on this iPhone. A device voice will play more smoothly.'));
+}
 else if (synth) { synth.onvoiceschanged = buildVoices; setTimeout(buildVoices, 600); }
-$('voice').onchange = e => { const was = playing; stopAll(); prefs.voice = e.target.value; savePrefs(); buildVoices(); if (was) play(); };
+$('voice').onchange = e => {
+  const was = playing; stopAll(); prefs.voice = e.target.value; savePrefs(); buildVoices();
+  if (prefs.rate > engine().maxRate) pnote('Kokoro tops out at 2×. Pick a device voice to go faster.');
+  if (was) play();
+};
 
 // Kokoro opt-in
 if (!kok) $('kokorobox').hidden = true;
