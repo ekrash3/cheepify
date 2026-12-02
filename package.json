@@ -7,6 +7,16 @@
   "type": "module",
   "scripts": {
     "dev": "npx --yes serve app -l 5173",
-    "build:ext": "node scripts/build-extension.mjs"
+    "build:ext": "node scripts/build-extension.mjs",
+    "ios": "cp node_modules/@capacitor/core/dist/capacitor.js app/vendor/capacitor.js && cap sync ios && cap open ios",
+    "sync:ios": "cp node_modules/@capacitor/core/dist/capacitor.js app/vendor/capacitor.js && cap sync ios"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.0.0"
+  },
+  "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/ios": "^9.0.0"
   }
 }

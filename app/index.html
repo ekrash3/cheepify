@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Cheepify</title>
 <meta name="description" content="A free, open-source read-aloud app. Drop in a PDF, Word file, EPUB or article and listen.">
 <meta name="theme-color" content="#17181a">
@@ -54,9 +54,10 @@
         <p class="note" id="kstatus"></p>
       </div>
       <ul class="tips">
-        <li><b>iPhone or iPad:</b> Settings, Accessibility, Spoken Content, Voices, English. Download any voice marked Enhanced or Premium, then reload.</li>
-        <li><b>Mac:</b> System Settings, Accessibility, Spoken Content, System voice, Manage Voices. Premium voices are the best ones.</li>
-        <li><b>Windows:</b> Microsoft Edge lists "Natural" online voices, which are very good.</li>
+        <li class="not-native"><b>iPhone or iPad:</b> Settings, Accessibility, Spoken Content, Voices, English. Download any voice marked Enhanced or Premium, then reload.</li>
+        <li class="native-only" hidden><b>Better voices:</b> Settings, Accessibility, Spoken Content, Voices, English. Download any voice marked Enhanced or Premium, then close and reopen Cheepify. They are listed first.</li>
+        <li class="not-native"><b>Mac:</b> System Settings, Accessibility, Spoken Content, System voice, Manage Voices. Premium voices are the best ones.</li>
+        <li class="not-native"><b>Windows:</b> Microsoft Edge lists "Natural" online voices, which are very good.</li>
       </ul>
       <p class="note" id="vcount"></p>
     </details>
@@ -120,7 +121,7 @@
 <div class="sheet" id="expsheet" hidden>
   <div class="sin" role="dialog" aria-modal="true" aria-labelledby="exh">
     <h3 id="exh">Export MP3</h3>
-    <p class="note">Renders the reading with a Kokoro voice on this device and saves an MP3 you can play anywhere, including with your phone locked. A laptop renders roughly 2 to 5 times faster than real time.</p>
+    <p class="note" id="exdesc">Renders the reading with a Kokoro voice on this device and saves an MP3 you can play anywhere, including with your phone locked. A laptop renders roughly 2 to 5 times faster than real time.</p>
     <div class="row"><label class="lbl" for="exvoice">Voice</label><select class="field" id="exvoice"></select></div>
     <div class="row"><label class="lbl" for="exrange">Part</label><select class="field" id="exrange"><option value="all">Whole reading</option><option value="from">From where I am</option><option value="chapter">This chapter</option></select></div>
     <div class="row"><label class="lbl" for="exspeed">Speed</label><select class="field" id="exspeed"><option value="0.9">0.9×</option><option value="1" selected>1×</option><option value="1.15">1.15×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select></div>

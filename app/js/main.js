@@ -1,13 +1,17 @@
 import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure } from './text.js';
 import { readFile, loadScript } from './importers.js';
 import * as store from './store.js';
-import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, KOKORO_VOICES } from './speech.js';
+import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, KOKORO_VOICES, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const IS_EXT = !!(globalThis.chrome && chrome.runtime && chrome.runtime.id);
 document.querySelectorAll('.ext-only').forEach(e => e.hidden = !IS_EXT);
-document.querySelectorAll('.web-only').forEach(e => e.hidden = IS_EXT);
+document.querySelectorAll('.web-only').forEach(e => e.hidden = IS_EXT || NATIVE);
+document.querySelectorAll('.native-only').forEach(e => e.hidden = !NATIVE);
+document.querySelectorAll('.not-native').forEach(e => e.hidden = NATIVE);
+const IDLE_NOTE = NATIVE ? 'Keeps reading when you lock your phone.' : 'Keep the screen on while listening. Phones pause web audio when locked.';
+if (NATIVE) document.documentElement.classList.add('native');
 
 // ---------- prefs ----------
 const PKEY = 'cheepify.prefs';
@@ -15,6 +19,7 @@ const prefs = Object.assign({ rate: 1, voice: '', fs: 20, folder: 'all', kokoro:
 const savePrefs = () => { try { localStorage.setItem(PKEY, JSON.stringify(prefs)); } catch {} };
 const setStatus = (t, err) => { $('status').textContent = t; $('status').className = 'status' + (err ? ' err' : ''); };
 const pnote = t => { $('pnote').textContent = t; };
+pnote(IDLE_NOTE);
 const cleanup = () => ({ cite: $('oCite').checked, foot: $('oFoot').checked, url: $('oUrl').checked, head: $('oHead').checked, refs: $('oRefs').checked });
 
 // ---------- library + folders ----------
@@ -133,6 +138,7 @@ async function openDoc(id, paras, meta) {
   $('seek').max = Math.max(0, S.length - 1);
   $('home').hidden = true; $('reader').hidden = false; $('player').hidden = false;
   cur = Math.min(doc.pos || 0, S.length - 1);
+  if (nat) nat.load(S, { start: cur, title: doc.title, id: doc.id, paraEnds: [...paraEnd] });
   window.scrollTo(0, 0); mark(true); setTimeout(() => mark(true), 80);
   showRate(); loadNotes();
 }
@@ -157,6 +163,7 @@ function flushPos() { clearTimeout(posT); if (doc) store.patchReading(doc.id, { 
 const hooks = {
   onSentence(i) {
     cur = i; mark(true);
+    if (nat) return true; // the native player enforces the sleep timer itself
     if (sleep && ((sleep.kind === 'min' && sleep.expired) || (sleep.kind === 'at' && i >= sleep.stopAt))) {
       playing = false; icon(); releaseLock(); dev.stop(); kok && kok.stop(); flushPos(); clearSleep();
       pnote('The sleep timer stopped playback. Sleep well.');
@@ -166,32 +173,45 @@ const hooks = {
   },
   onEnd() { cur = S.length - 1; playing = false; icon(); releaseLock(); mark(); flushPos(); clearSleep(); pnote('Finished.'); },
   onError(msg) { playing = false; icon(); releaseLock(); pnote(msg); },
-  onBusy(b) { if (b) pnote('Preparing the voice…'); else pnote('Keep the screen on while listening. Phones pause web audio when locked.'); },
+  onBusy(b) { pnote(b ? 'Preparing the voice…' : IDLE_NOTE); },
+  // Changes the native player made on its own: lock screen, calls, sleep timer, the end.
+  onNativeState(d) {
+    if (!doc) return;
+    if (typeof d.index === 'number') cur = Math.min(d.index, S.length - 1);
+    playing = !!d.playing; icon(); mark(true); flushPos();
+    if (d.reason === 'ended') { clearSleep(); pnote('Finished.'); }
+    else if (d.reason === 'sleep') { clearSleep(); pnote('The sleep timer stopped playback. Sleep well.'); }
+    else if (d.reason === 'interrupted') pnote('Paused for a call or Siri. It picks up again afterwards.');
+    else pnote(IDLE_NOTE);
+  },
 };
 const dev = createDeviceEngine(hooks);
-const kok = kokoroSupported() ? createKokoroEngine(hooks) : null;
+const kok = kokoroSupported() && !NATIVE ? createKokoroEngine(hooks) : null;
+const natp = NATIVE ? await nativePlugins().catch(e => { console.error(e); return null; }) : null;
+const nat = natp ? createNativeEngine(natp.speech, hooks) : null;
 const isKokoro = () => prefs.voice.startsWith('k:') && kok && prefs.kokoro;
-const engine = () => isKokoro() ? kok : dev;
+const engine = () => nat || (isKokoro() ? kok : dev);
+const haltAll = () => { dev.stop(); kok && kok.stop(); nat && nat.stop(); };
 const effRate = () => Math.min(engine().maxRate, prefs.rate);
 
 let lock = null;
-async function grabLock() { try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
+async function grabLock() { if (nat) return; try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
 function releaseLock() { try { lock && lock.release(); lock = null; } catch {} }
 function icon() { $('ppath').setAttribute('d', playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5v14l11-7z'); $('pp').setAttribute('aria-label', playing ? 'Pause' : 'Play'); }
 function play() {
-  if (!isKokoro() && !synth) { pnote('This browser has no built-in voices. Try Chrome, Safari or Edge.'); return; }
+  if (!nat && !isKokoro() && !synth) { pnote('This browser has no built-in voices. Try Chrome, Safari or Edge.'); return; }
   playing = true; icon(); grabLock();
   engine().setRate(effRate());
   engine().start(S, cur);
 }
-function pause() { playing = false; icon(); releaseLock(); dev.pause(); kok && kok.pause(); flushPos(); }
-function stopAll() { playing = false; icon(); releaseLock(); dev.stop(); kok && kok.stop(); if (doc) flushPos(); }
+function pause() { playing = false; icon(); releaseLock(); dev.pause(); kok && kok.pause(); nat && nat.pause(); flushPos(); }
+function stopAll() { playing = false; icon(); releaseLock(); haltAll(); if (doc) flushPos(); }
 function jump(i) {
   i = Math.max(0, Math.min(i, S.length - 1));
   const was = playing;
-  dev.stop(); kok && kok.stop();
+  if (nat) { if (!was) nat.seek(i); } else { dev.stop(); kok && kok.stop(); }
   cur = i; mark(true);
-  if (sleep && sleep.kind === 'at') sleep.stopAt = stopFor(sleep.at);
+  if (sleep && sleep.kind === 'at') { sleep.stopAt = stopFor(sleep.at); syncSleep(); }
   if (was) { playing = true; engine().start(S, cur); }
 }
 
@@ -199,7 +219,7 @@ function jump(i) {
 let sleep = null, sleepTick = null;
 const nextIn = list => { const n = list.find(x => x > cur); return n == null ? S.length : n; };
 const stopFor = at => at === 'end' ? S.length : nextIn(at === 'section' ? struct.sections : struct.chapters);
-function clearSleep() { sleep = null; clearInterval(sleepTick); $('sleeprow').hidden = true; $('sleepbtn').classList.remove('on'); }
+function clearSleep() { if (sleep && nat) nat.clearSleep(); sleep = null; clearInterval(sleepTick); $('sleeprow').hidden = true; $('sleepbtn').classList.remove('on'); }
 function showSleep() {
   if (!sleep) return clearSleep();
   $('sleeprow').hidden = false; $('sleepbtn').classList.add('on');
@@ -217,6 +237,12 @@ function setSleep(opt) {
   sleep = opt.min ? { kind: 'min', until: Date.now() + opt.min * 60000 } : { kind: 'at', at: opt.at, stopAt: stopFor(opt.at) };
   showSleep();
   sleepTick = setInterval(showSleep, 1000);
+  syncSleep();
+}
+// The native player enforces the timer so it works while locked; the countdown here is display.
+function syncSleep() {
+  if (!nat || !sleep) return;
+  nat.setSleep(sleep.kind === 'min' ? { minutes: Math.max(0, sleep.until - Date.now()) / 60000 } : { stopAt: sleep.stopAt });
 }
 $('sleepbtn').onclick = () => { $('sleepsheet').hidden = false; };
 $('sleepcancel').onclick = () => { $('sleepsheet').hidden = true; };
@@ -227,36 +253,66 @@ $('sleepsheet').addEventListener('click', e => {
   $('sleepsheet').hidden = true;
 });
 $('sleepplus').onclick = () => {
-  if (sleep && sleep.kind === 'min') { sleep.until = Math.max(sleep.until, Date.now()) + 5 * 60000; sleep.expired = false; showSleep(); }
+  if (sleep && sleep.kind === 'min') { sleep.until = Math.max(sleep.until, Date.now()) + 5 * 60000; sleep.expired = false; showSleep(); syncSleep(); }
   else setSleep({ min: 5 });
 };
 $('sleepoff').onclick = clearSleep;
 
 // ---------- MP3 export (Kokoro) ----------
 let exporting = null;
-if (kokoroSupported()) $('expbtn').hidden = false;
+if (kok || nat) $('expbtn').hidden = false;
 $('exvoice').innerHTML = KOKORO_VOICES.map(([id, n, a]) => `<option value="${id}">${n} · ${a}</option>`).join('');
 $('expbtn').onclick = () => {
-  $('exvoice').value = prefs.voice.startsWith('k:') ? prefs.voice.slice(2) : 'af_heart';
-  $('exstatus').textContent = prefs.kokoro ? '' : 'The first export downloads the Kokoro model (about 90 MB) once.';
+  if (nat) {
+    $('exvoice').innerHTML = $('voice').innerHTML;
+    $('exvoice').value = prefs.voice;
+    $('exdesc').textContent = 'Renders the reading with an iPhone voice and saves an MP3 to Files, On My iPhone, Cheepify. Keep Cheepify open until it finishes.';
+    $('exstatus').textContent = '';
+  } else {
+    $('exvoice').value = prefs.voice.startsWith('k:') ? prefs.voice.slice(2) : 'af_heart';
+    $('exstatus').textContent = prefs.kokoro ? '' : 'The first export downloads the Kokoro model (about 90 MB) once.';
+  }
   $('exbar').hidden = true; $('exgo').hidden = false; $('excancel').textContent = 'Close';
   $('expsheet').hidden = false;
 };
-$('excancel').onclick = () => { if (exporting) exporting.cancel = true; else $('expsheet').hidden = true; };
+$('excancel').onclick = () => { if (exporting) { exporting.cancel = true; nat && nat.plugin.cancelExport(); } else $('expsheet').hidden = true; };
+const exportRange = () => {
+  const range = $('exrange').value;
+  let a = 0, b = S.length;
+  if (range === 'from') a = cur;
+  if (range === 'chapter') { const ch = struct.chapters; a = [0, ...ch].filter(x => x <= cur).pop(); b = nextIn(ch); }
+  const part = range === 'chapter' ? ' - chapter' : range === 'from' ? ` - from ${pctAt(a)}%` : '';
+  return { a, b, part };
+};
+async function nativeExport(job) {
+  const { a, b, part } = exportRange();
+  const voice = allVoices.find(v => 'd:' + vkey(v) === $('exvoice').value);
+  $('exbar').hidden = false; $('exstatus').textContent = 'Rendering…';
+  const t0 = Date.now();
+  const sub = await nat.plugin.addListener('exportProgress', ({ done, total }) => {
+    const mins = Math.ceil((Date.now() - t0) / done * (total - done) / 60000);
+    $('exbar').firstElementChild.style.width = (100 * done / total) + '%';
+    $('exstatus').textContent = `Rendering sentence ${done} of ${total}${done > 3 ? ` · about ${mins} min left` : ''}`;
+  });
+  try {
+    await nat.plugin.exportAudio({ start: a, end: b, voiceId: voice ? voice.id : '', rate: +$('exspeed').value, title: safeName(doc.title) + part });
+    $('exstatus').textContent = 'Done. The MP3 is in Files, On My iPhone, Cheepify.';
+  } catch (e) {
+    throw new Error(job.cancel || /cancel/i.test(e.message) ? 'cancelled' : e.message);
+  } finally { sub.remove(); }
+}
 $('exgo').onclick = async () => {
   if (exporting) return;
   pause();
   const job = exporting = { cancel: false };
   $('exgo').hidden = true; $('excancel').textContent = 'Cancel';
   try {
+    if (nat) await nativeExport(job); else {
     if (!prefs.kokoro) { prefs.kokoro = true; $('kokoro').checked = true; savePrefs(); buildVoices(); }
     $('exstatus').textContent = 'Loading the Kokoro voice…';
     await loadKokoro(p => { if (p.status === 'progress' && p.total) $('exstatus').textContent = `Downloading the Kokoro model… ${Math.round(100 * p.loaded / p.total)}%`; });
     await loadScript('lame.min.js');
-    const range = $('exrange').value;
-    let a = 0, b = S.length;
-    if (range === 'from') a = cur;
-    if (range === 'chapter') { const ch = struct.chapters; a = [0, ...ch].filter(x => x <= cur).pop(); b = nextIn(ch); }
+    const { a, b, part } = exportRange();
     const voice = $('exvoice').value, speed = +$('exspeed').value, out = [];
     let enc = null, t0 = Date.now();
     $('exbar').hidden = false; grabLock();
@@ -273,9 +329,9 @@ $('exgo').onclick = async () => {
       $('exstatus').textContent = `Rendering sentence ${doneN} of ${total}${doneN > 3 ? ` · about ${mins} min left` : ''}`;
     }
     if (enc) { const m = enc.flush(); if (m.length) out.push(new Uint8Array(m)); }
-    const part = range === 'chapter' ? ' - chapter' : range === 'from' ? ` - from ${pctAt(a)}%` : '';
     download(`${safeName(doc.title)}${part}.mp3`, new Blob(out, { type: 'audio/mpeg' }), 'audio/mpeg');
     $('exstatus').textContent = 'Done. Your MP3 is in your downloads.';
+    }
   } catch (e) {
     $('exstatus').textContent = e.message === 'cancelled' ? 'Export cancelled.' : 'Export failed: ' + e.message;
   }
@@ -304,14 +360,17 @@ $('rdown').onclick = () => setRate(-1);
 $('rup').onclick = () => setRate(1);
 
 const NOVELTY = /eloquence|bells|bubbles|jester|whisper|zarvox|trinoids|organ|bahh|boing|albert|bad news|good news|wobble|cellos|superstar|junior|ralph|grandma|grandpa|rocko|shelley|reed|sandy|flo\b|eddy|fred/i;
-const vscore = v => (/premium/i.test(v.name) ? 5 : 0) + (/enhanced|natural|neural|online/i.test(v.name) ? 4 : 0) + (/google|microsoft/i.test(v.name) ? 1 : 0) + (v.localService === false ? 1 : 0);
+const vkey = v => v.id || v.name; // native voices have stable ids; web voices are keyed by name
+let allVoices = [];
+const vscore = v => (v.quality === 'premium' ? 5 : v.quality === 'enhanced' ? 4 : 0) + (/premium/i.test(v.name) ? 5 : 0) + (/enhanced|natural|neural|online/i.test(v.name) ? 4 : 0) + (/google|microsoft/i.test(v.name) ? 1 : 0) + (v.localService === false ? 1 : 0);
+let natVoices = null;
 function buildVoices() {
-  const all = synth ? synth.getVoices() : [], lang = (navigator.language || 'en').slice(0, 2).toLowerCase();
+  const all = allVoices = nat ? (natVoices || []) : synth ? synth.getVoices() : [], lang = (navigator.language || 'en').slice(0, 2).toLowerCase();
   let dn; try { dn = new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }); } catch {}
   const lname = l => { try { return dn ? dn.of(l) : l; } catch { return l; } };
   const groups = new Map(), best = [], nov = [];
   for (const v of all) {
-    if (NOVELTY.test(v.name)) { nov.push(v); continue; }
+    if (v.novelty || NOVELTY.test(v.name)) { nov.push(v); continue; }
     const base = (v.lang || '').slice(0, 2).toLowerCase();
     if (base === lang && vscore(v) >= 4) best.push(v);
     const g = lname(base) || 'Other';
@@ -319,7 +378,8 @@ function buildVoices() {
     groups.get(g).v.push(v);
   }
   const sortV = a => a.sort((x, y) => vscore(y) - vscore(x) || x.name.localeCompare(y.name));
-  const opt = v => `<option value="d:${esc(v.name)}">${esc(v.name.replace(/\s*\(.*?\)\s*/g, ' ').trim())} · ${esc(v.lang)}</option>`;
+  const qual = v => v.quality === 'premium' ? ' · Premium' : v.quality === 'enhanced' ? ' · Enhanced' : '';
+  const opt = v => `<option value="d:${esc(vkey(v))}">${esc(v.name.replace(/\s*\(.*?\)\s*/g, ' ').trim())}${qual(v)} · ${esc(v.lang)}</option>`;
   let h = '';
   if (kok && prefs.kokoro) h += '<optgroup label="Natural (Kokoro, on this device)">' + KOKORO_VOICES.map(([id, n, a]) => `<option value="k:${id}">${n} · ${a}</option>`).join('') + '</optgroup>';
   if (best.length) h += '<optgroup label="Best on this device">' + sortV(best).map(opt).join('') + '</optgroup>';
@@ -329,13 +389,14 @@ function buildVoices() {
   $('voice').innerHTML = h || '<option value="">No voices found</option>';
   $('vcount').textContent = `Found ${all.length} voice${all.length === 1 ? '' : 's'} on this device.`;
   const vals = [...$('voice').options].map(o => o.value);
-  if (!vals.includes(prefs.voice)) prefs.voice = (kok && prefs.kokoro) ? 'k:af_heart' : best[0] ? 'd:' + sortV(best)[0].name : (vals[0] || '');
+  if (!vals.includes(prefs.voice)) prefs.voice = (kok && prefs.kokoro) ? 'k:af_heart' : best[0] ? 'd:' + vkey(sortV(best)[0]) : (vals[0] || '');
   $('voice').value = prefs.voice;
-  dev.setVoice(all.find(v => 'd:' + v.name === prefs.voice) || null);
+  (nat || dev).setVoice(all.find(v => 'd:' + vkey(v) === prefs.voice) || null);
   if (kok && prefs.voice.startsWith('k:')) kok.setVoice(prefs.voice.slice(2));
   showRate();
 }
-if (synth) { synth.onvoiceschanged = buildVoices; setTimeout(buildVoices, 600); }
+if (nat) nativeVoices(nat.plugin).then(v => { natVoices = v; buildVoices(); }).catch(e => pnote('Could not list voices: ' + e.message));
+else if (synth) { synth.onvoiceschanged = buildVoices; setTimeout(buildVoices, 600); }
 $('voice').onchange = e => { const was = playing; stopAll(); prefs.voice = e.target.value; savePrefs(); buildVoices(); if (was) play(); };
 
 // Kokoro opt-in
@@ -447,6 +508,15 @@ function notesMd() {
   return `# Notes: ${doc.title}\n\n` + notes.map(n => `## ${pctAt(n.at)}% (sentence ${n.at + 1})\n\n> ${n.quote}\n\n${n.text}\n\n_${new Date(n.created).toLocaleString()}_\n`).join('\n');
 }
 function download(name, text, type) {
+  if (nat) {
+    // Web views can't download files; save to Documents and open the share sheet.
+    if (typeof text === 'string') return nat.plugin.saveFile({ name, text }).catch(e => setStatus('Could not save: ' + e.message, true));
+    return text.arrayBuffer().then(buf => {
+      let bin = ''; const u = new Uint8Array(buf);
+      for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode(...u.subarray(i, i + 0x8000));
+      return nat.plugin.saveFile({ name, base64: btoa(bin) });
+    });
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type }));
   a.download = name;
@@ -560,4 +630,23 @@ if (IS_EXT) {
 // ---------- start ----------
 for (const [k, v] of Object.entries(DEFAULT_CLEANUP)) { const id = 'o' + k[0].toUpperCase() + k.slice(1); if ($(id)) $(id).checked = v; }
 setFs(0); buildVoices(); refresh();
-if (!IS_EXT && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!IS_EXT && !NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// ---------- iPhone app: catch up with the native player ----------
+async function resync() {
+  if (!nat) return;
+  const st = await nat.state().catch(() => null);
+  if (!st) return;
+  if (doc && st.loaded && st.id === doc.id) {
+    cur = Math.min(st.index, S.length - 1); playing = !!st.playing; icon(); mark(true); flushPos();
+    if (sleep && st.sleepUntil == null && st.sleepStopAt == null) clearSleep();
+  } else if (!st.loaded && st.id) {
+    // The app was closed while reading in the background: keep the place the native player reached.
+    const r = (await store.listReadings()).find(d => d.id === st.id);
+    if (r && (st.t || 0) > (r.updated || 0) && st.index !== r.pos) await store.patchReading(st.id, { pos: st.index, updated: Date.now() });
+  }
+}
+if (nat) {
+  resync();
+  natp.app.addListener('appStateChange', ({ isActive }) => { if (isActive) resync(); else flushPos(); });
+}

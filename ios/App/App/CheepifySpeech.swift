@@ -1,0 +1,606 @@
+import Foundation
+import UIKit
+import AVFoundation
+import MediaPlayer
+import Capacitor
+import SwiftLAME
+
+/// Native playback for Cheepify. JS hands over the whole sentence queue once per reading,
+/// and this plugin reads it continuously, so it keeps going after the phone locks and
+/// JavaScript is frozen. Progress is reported back as `sentence` and `state` events.
+@objc(CheepifySpeech)
+public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDelegate {
+    public let identifier = "CheepifySpeech"
+    public let jsName = "CheepifySpeech"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "load", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "play", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "seek", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pause", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setRate", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setVoice", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "voices", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setSleep", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clearSleep", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "state", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "exportAudio", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cancelExport", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "saveFile", returnType: CAPPluginReturnPromise),
+    ]
+
+    // Queue
+    private var sentences: [String] = []
+    private var paraEnds = Set<Int>()
+    private var wordsBefore: [Int] = [0]
+    private var title = "Cheepify"
+    private var readingId = ""
+    private var index = 0
+
+    // Playback
+    private let synth = AVSpeechSynthesizer()
+    private var current: AVSpeechUtterance?
+    private var playing = false
+    private var paused = false        // paused mid-sentence, can continue where it stopped
+    private var interrupted = false   // paused by a call or Siri, resume when it ends
+    private var rate: Float = 1       // the UI's 0.75x to 3x
+    private var voice: AVSpeechSynthesisVoice?
+
+    // Sleep timer
+    private var sleepUntil: Date?
+    private var sleepStopAt: Int?
+
+    // Export
+    private var exportSynth: AVSpeechSynthesizer?
+    private var exportCancelled = false
+    private var abortRender: (() -> Void)?
+
+    private static let posKey = "cheepify.native.position"
+
+    override public func load() {
+        synth.delegate = self
+        synth.usesApplicationAudioSession = true
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(onInterruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+        nc.addObserver(self, selector: #selector(onRouteChange(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
+        DispatchQueue.main.async { self.setupRemoteCommands() }
+    }
+
+    // MARK: - JS API
+
+    @objc func load(_ call: CAPPluginCall) {
+        let list = call.getArray("sentences", String.self) ?? []
+        let ends = call.getArray("paraEnds", Int.self) ?? []
+        let start = call.getInt("start") ?? 0
+        let t = call.getString("title") ?? "Cheepify"
+        let id = call.getString("id") ?? ""
+        DispatchQueue.main.async {
+            self.halt()
+            self.sentences = list
+            self.paraEnds = Set(ends)
+            self.title = t
+            self.readingId = id
+            var acc = 0
+            self.wordsBefore = [0]
+            for s in list { acc += s.split(whereSeparator: { $0.isWhitespace }).count; self.wordsBefore.append(acc) }
+            self.index = max(0, min(start, max(0, list.count - 1)))
+            self.clearSleepState()
+            self.updateNowPlaying()
+            call.resolve()
+        }
+    }
+
+    @objc func play(_ call: CAPPluginCall) {
+        let i = call.getInt("index")
+        DispatchQueue.main.async {
+            self.startPlaying(at: i, notify: false)
+            call.resolve()
+        }
+    }
+
+    @objc func pause(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.pausePlaying(reason: "paused", notify: false)
+            call.resolve()
+        }
+    }
+
+    @objc func stop(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.halt()
+            call.resolve()
+        }
+    }
+
+    /// Moves the position without playing, so the lock screen's play starts there.
+    @objc func seek(_ call: CAPPluginCall) {
+        let i = call.getInt("index") ?? 0
+        DispatchQueue.main.async {
+            guard !self.sentences.isEmpty else { call.resolve(); return }
+            if self.playing { self.startPlaying(at: i, notify: false) } else {
+                self.index = max(0, min(i, self.sentences.count - 1))
+                self.paused = false
+                self.cancelSpeech()
+                self.savePosition()
+                self.updateNowPlaying()
+            }
+            call.resolve()
+        }
+    }
+
+    @objc func setRate(_ call: CAPPluginCall) {
+        let r = Float(call.getDouble("rate") ?? 1)
+        DispatchQueue.main.async {
+            self.rate = max(0.5, min(3, r))
+            self.updateNowPlaying()
+            call.resolve()
+        }
+    }
+
+    @objc func setVoice(_ call: CAPPluginCall) {
+        let id = call.getString("id") ?? ""
+        DispatchQueue.main.async {
+            self.voice = id.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: id)
+            call.resolve()
+        }
+    }
+
+    @objc func voices(_ call: CAPPluginCall) {
+        let list: [[String: Any]] = AVSpeechSynthesisVoice.speechVoices().map { v in
+            let q: String
+            switch v.quality {
+            case .premium: q = "premium"
+            case .enhanced: q = "enhanced"
+            default: q = "default"
+            }
+            var novelty = false
+            if #available(iOS 17.0, *) { novelty = v.voiceTraits.contains(.isNoveltyVoice) }
+            return ["id": v.identifier, "name": v.name, "lang": v.language, "quality": q, "novelty": novelty]
+        }
+        call.resolve(["voices": list])
+    }
+
+    /// `minutes`: stop at the end of the sentence playing when the time is up.
+    /// `stopAt`: stop before reading sentence `stopAt` (end of section, chapter or reading).
+    @objc func setSleep(_ call: CAPPluginCall) {
+        let minutes = call.getDouble("minutes")
+        let stopAt = call.getInt("stopAt")
+        DispatchQueue.main.async {
+            self.sleepUntil = minutes.map { Date().addingTimeInterval($0 * 60) }
+            self.sleepStopAt = stopAt
+            call.resolve()
+        }
+    }
+
+    @objc func clearSleep(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.clearSleepState()
+            call.resolve()
+        }
+    }
+
+    @objc func state(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            var out: [String: Any] = ["index": self.index, "playing": self.playing, "id": self.readingId, "loaded": !self.sentences.isEmpty]
+            if let u = self.sleepUntil { out["sleepUntil"] = u.timeIntervalSince1970 * 1000 }
+            if let s = self.sleepStopAt { out["sleepStopAt"] = s }
+            // Last position saved natively, in case the app was closed while locked.
+            if self.sentences.isEmpty, let saved = UserDefaults.standard.dictionary(forKey: Self.posKey) {
+                out["id"] = saved["id"] as? String ?? ""
+                out["index"] = saved["index"] as? Int ?? 0
+                out["t"] = saved["t"] as? Double ?? 0
+            }
+            call.resolve(out)
+        }
+    }
+
+    // MARK: - Playback
+
+    private func startPlaying(at i: Int?, notify: Bool = true) {
+        guard !sentences.isEmpty else { return }
+        if let i = i, i != index || !paused {
+            index = max(0, min(i, sentences.count - 1))
+            paused = false
+        }
+        activateSession()
+        playing = true
+        interrupted = false
+        if paused, synth.isPaused {
+            paused = false
+            synth.continueSpeaking()
+        } else {
+            paused = false
+            speakCurrent(leadIn: false)
+        }
+        updateNowPlaying()
+        if notify { emitState("playing") }
+    }
+
+    private func pausePlaying(reason: String, notify: Bool = true) {
+        guard playing else { return }
+        playing = false
+        paused = synth.pauseSpeaking(at: .word)
+        if !paused { cancelSpeech() }
+        savePosition()
+        updateNowPlaying()
+        if notify { emitState(reason) }
+    }
+
+    /// Stop without a state event; the queue and position stay.
+    private func halt() {
+        playing = false
+        paused = false
+        interrupted = false
+        cancelSpeech()
+        savePosition()
+        updateNowPlaying()
+    }
+
+    private func cancelSpeech() {
+        current = nil
+        if synth.isSpeaking || synth.isPaused { synth.stopSpeaking(at: .immediate) }
+    }
+
+    private func speakCurrent(leadIn: Bool) {
+        cancelSpeech()
+        guard index < sentences.count else { return }
+        let u = AVSpeechUtterance(string: sentences[index])
+        u.rate = Self.avRate(rate)
+        if let v = voice { u.voice = v }
+        // A slightly longer pause where a paragraph ends.
+        if leadIn { u.preUtteranceDelay = paraEnds.contains(index - 1) ? 0.35 : 0.04 }
+        current = u
+        synth.speak(u)
+    }
+
+    /// Maps the UI's 0.75x to 3x onto AVSpeechUtterance's 0 to 1 scale (0.5 is normal speed).
+    static func avRate(_ r: Float) -> Float {
+        let d = AVSpeechUtteranceDefaultSpeechRate
+        let v = r <= 1 ? d * r : d + (r - 1) / 2 * (AVSpeechUtteranceMaximumSpeechRate - d)
+        return max(AVSpeechUtteranceMinimumSpeechRate, min(AVSpeechUtteranceMaximumSpeechRate, v))
+    }
+
+    public func speechSynthesizer(_ s: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async {
+            guard utterance === self.current else { return }
+            if UIApplication.shared.applicationState != .background {
+                self.notifyListeners("sentence", data: ["index": self.index])
+            }
+            self.savePosition()
+            self.updateNowPlaying()
+        }
+    }
+
+    public func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async {
+            guard utterance === self.current, self.playing else { return }
+            let next = self.index + 1
+            if next >= self.sentences.count {
+                self.index = self.sentences.count - 1
+                self.playing = false
+                self.current = nil
+                self.clearSleepState()
+                self.savePosition()
+                self.updateNowPlaying()
+                self.deactivateSession()
+                self.emitState("ended")
+                return
+            }
+            let timeUp = self.sleepUntil.map { Date() >= $0 } ?? false
+            let reached = self.sleepStopAt.map { next >= $0 } ?? false
+            self.index = next
+            if timeUp || reached {
+                self.playing = false
+                self.current = nil
+                self.clearSleepState()
+                self.savePosition()
+                self.updateNowPlaying()
+                self.deactivateSession()
+                self.emitState("sleep")
+                return
+            }
+            self.speakCurrent(leadIn: true)
+        }
+    }
+
+    private func emitState(_ reason: String) {
+        notifyListeners("state", data: ["playing": playing, "reason": reason, "index": index])
+    }
+
+    private func clearSleepState() {
+        sleepUntil = nil
+        sleepStopAt = nil
+    }
+
+    private func savePosition() {
+        guard !readingId.isEmpty else { return }
+        UserDefaults.standard.set(["id": readingId, "index": index, "t": Date().timeIntervalSince1970 * 1000], forKey: Self.posKey)
+    }
+
+    // MARK: - Audio session
+
+    private func activateSession() {
+        let s = AVAudioSession.sharedInstance()
+        do {
+            try s.setCategory(.playback, mode: .spokenAudio, options: [])
+            try s.setActive(true)
+        } catch {
+            CAPLog.print("CheepifySpeech: audio session error \(error)")
+        }
+    }
+
+    private func deactivateSession() {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    @objc private func onInterruption(_ n: Notification) {
+        guard let info = n.userInfo, let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        DispatchQueue.main.async {
+            if type == .began {
+                if self.playing {
+                    self.pausePlaying(reason: "interrupted")
+                    self.interrupted = true
+                }
+            } else {
+                let opts = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+                if self.interrupted && opts.contains(.shouldResume) {
+                    self.startPlaying(at: nil)
+                }
+                self.interrupted = false
+            }
+        }
+    }
+
+    @objc private func onRouteChange(_ n: Notification) {
+        guard let raw = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+        // Headphones unplugged or AirPods taken out: pause, like a podcast app.
+        DispatchQueue.main.async { self.pausePlaying(reason: "paused") }
+    }
+
+    // MARK: - Lock screen
+
+    private func setupRemoteCommands() {
+        let c = MPRemoteCommandCenter.shared()
+        c.playCommand.addTarget { [weak self] _ in
+            guard let self = self, !self.sentences.isEmpty else { return .noActionableNowPlayingItem }
+            self.startPlaying(at: nil); return .success
+        }
+        c.pauseCommand.addTarget { [weak self] _ in self?.pausePlaying(reason: "paused"); return .success }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in
+            guard let self = self, !self.sentences.isEmpty else { return .noActionableNowPlayingItem }
+            if self.playing { self.pausePlaying(reason: "paused") } else { self.startPlaying(at: nil) }
+            return .success
+        }
+        c.nextTrackCommand.addTarget { [weak self] _ in self?.skip(1); return .success }
+        c.previousTrackCommand.addTarget { [weak self] _ in self?.skip(-1); return .success }
+        for cmd in [c.skipForwardCommand, c.skipBackwardCommand, c.seekForwardCommand, c.seekBackwardCommand, c.changePlaybackPositionCommand] {
+            cmd.isEnabled = false
+        }
+    }
+
+    private func skip(_ d: Int) {
+        guard !sentences.isEmpty else { return }
+        let i = max(0, min(index + d, sentences.count - 1))
+        if playing {
+            startPlaying(at: i)
+        } else {
+            index = i
+            paused = false
+            cancelSpeech()
+            savePosition()
+            updateNowPlaying()
+            notifyListeners("sentence", data: ["index": index])
+        }
+    }
+
+    private func updateNowPlaying() {
+        let center = MPNowPlayingInfoCenter.default()
+        guard !sentences.isEmpty else { center.nowPlayingInfo = nil; return }
+        // Times are estimates from word counts at 175 words a minute times the speed.
+        let wps = 175.0 * Double(rate) / 60.0
+        let total = Double(wordsBefore.last ?? 0) / wps
+        let elapsed = Double(wordsBefore[min(index, wordsBefore.count - 1)]) / wps
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: title,
+            MPMediaItemPropertyArtist: "Cheepify",
+            MPMediaItemPropertyPlaybackDuration: total,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+        ]
+        if let img = UIImage(named: "AppIcon") ?? Self.appIcon() {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+        }
+        center.nowPlayingInfo = info
+        center.playbackState = playing ? .playing : .paused
+    }
+
+    private static func appIcon() -> UIImage? {
+        guard let icons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any],
+              let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+              let files = primary["CFBundleIconFiles"] as? [String], let name = files.last else { return nil }
+        return UIImage(named: name)
+    }
+
+    // MARK: - Export
+
+    /// Renders sentences [start, end) to an MP3 in Documents, then opens the share sheet.
+    @objc func exportAudio(_ call: CAPPluginCall) {
+        let start = call.getInt("start") ?? 0
+        let voiceId = call.getString("voiceId") ?? ""
+        let r = Float(call.getDouble("rate") ?? 1)
+        let name = Self.safeName(call.getString("title") ?? title)
+        DispatchQueue.main.async {
+            let end = min(call.getInt("end") ?? self.sentences.count, self.sentences.count)
+            guard start < end else { call.reject("Nothing to export."); return }
+            let list = Array(self.sentences[start..<end])
+            let ends = Set(self.paraEnds.filter { $0 >= start && $0 < end }.map { $0 - start })
+            self.exportCancelled = false
+            UIApplication.shared.isIdleTimerDisabled = true
+            Task { @MainActor in
+                defer { UIApplication.shared.isIdleTimerDisabled = false; self.exportSynth = nil }
+                do {
+                    let url = try await self.render(list, paraEnds: ends, voiceId: voiceId, rate: r, name: name)
+                    call.resolve(["path": url.path, "name": url.lastPathComponent])
+                    self.share(url)
+                } catch {
+                    call.reject(self.exportCancelled ? "cancelled" : error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    @objc func cancelExport(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.exportCancelled = true
+            self.exportSynth?.stopSpeaking(at: .immediate)
+            self.abortRender?()
+            call.resolve()
+        }
+    }
+
+    /// Saves text (or base64 data) to Documents and opens the share sheet. Used for notes and backups.
+    @objc func saveFile(_ call: CAPPluginCall) {
+        let name = call.getString("name") ?? "file.txt"
+        let data: Data?
+        if let b64 = call.getString("base64") { data = Data(base64Encoded: b64) } else { data = call.getString("text")?.data(using: .utf8) }
+        guard let data = data else { call.reject("No data"); return }
+        do {
+            let url = try Self.documents().appendingPathComponent(name.replacingOccurrences(of: "/", with: "-"))
+            try data.write(to: url, options: .atomic)
+            call.resolve(["path": url.path])
+            DispatchQueue.main.async { self.share(url) }
+        } catch {
+            call.reject(error.localizedDescription)
+        }
+    }
+
+    @MainActor
+    private func render(_ list: [String], paraEnds ends: Set<Int>, voiceId: String, rate r: Float, name: String) async throws -> URL {
+        let es = AVSpeechSynthesizer()
+        exportSynth = es
+        let v = voiceId.isEmpty ? voice : AVSpeechSynthesisVoice(identifier: voiceId)
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("cheepify-export-\(UUID().uuidString).caf")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        var file: AVAudioFile?
+        var outFormat: AVAudioFormat?
+        var converters: [String: AVAudioConverter] = [:]
+
+        for (i, text) in list.enumerated() {
+            if exportCancelled { throw CancellationError() }
+            let u = AVSpeechUtterance(string: text)
+            u.rate = Self.avRate(r)
+            if let v = v { u.voice = v }
+            let buffers = try await renderUtterance(u, with: es)
+            for b in buffers {
+                if file == nil {
+                    // Mono float at the voice's sample rate; the file stores 16-bit PCM.
+                    let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: b.format.sampleRate, channels: 1, interleaved: false)!
+                    outFormat = fmt
+                    let settings: [String: Any] = [
+                        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: fmt.sampleRate, AVNumberOfChannelsKey: 1,
+                        AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+                    ]
+                    file = try AVAudioFile(forWriting: tmp, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+                }
+                try file!.write(from: try convert(b, to: outFormat!, cache: &converters))
+            }
+            if let f = file, let fmt = outFormat {
+                let gap = AVAudioFrameCount(fmt.sampleRate * (ends.contains(i) ? 0.45 : 0.12))
+                if let silence = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: gap) {
+                    silence.frameLength = gap  // zero-filled
+                    try f.write(from: silence)
+                }
+            }
+            notifyListeners("exportProgress", data: ["done": i + 1, "total": list.count])
+            await Task.yield()
+        }
+        guard file != nil else { throw NSError(domain: "Cheepify", code: 1, userInfo: [NSLocalizedDescriptionKey: "The voice produced no audio."]) }
+        file = nil  // close it before encoding
+
+        let out = try Self.documents().appendingPathComponent(name + ".mp3")
+        try? FileManager.default.removeItem(at: out)  // the encoder appends
+        let encoder = try SwiftLameEncoder(sourceUrl: tmp, configuration: LameConfiguration(bitrateMode: .constant(64), quality: .standard), destinationUrl: out)
+        try await encoder.encode(priority: .userInitiated)
+        return out
+    }
+
+    @MainActor
+    private func renderUtterance(_ u: AVSpeechUtterance, with es: AVSpeechSynthesizer) async throws -> [AVAudioPCMBuffer] {
+        defer { abortRender = nil }
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<[AVAudioPCMBuffer], Error>) in
+            let lock = NSLock()
+            var bufs: [AVAudioPCMBuffer] = []
+            var finished = false
+            // Resumes the continuation exactly once, from the callback or from a cancel.
+            let finish: (Result<[AVAudioPCMBuffer], Error>) -> Void = { r in
+                lock.lock(); defer { lock.unlock() }
+                guard !finished else { return }
+                finished = true
+                cont.resume(with: r)
+            }
+            abortRender = { finish(.failure(CancellationError())) }
+            es.write(u) { buffer in
+                guard let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 else {
+                    lock.lock(); let out = bufs; lock.unlock()
+                    finish(.success(out))
+                    return
+                }
+                // The synthesizer reuses buffers, so copy each one.
+                if let copy = AVAudioPCMBuffer(pcmFormat: pcm.format, frameCapacity: pcm.frameLength) {
+                    copy.frameLength = pcm.frameLength
+                    let n = Int(pcm.frameLength) * Int(pcm.format.streamDescription.pointee.mBytesPerFrame)
+                    let src = pcm.audioBufferList.pointee.mBuffers, dst = copy.mutableAudioBufferList.pointee.mBuffers
+                    if let s = src.mData, let d = dst.mData { memcpy(d, s, n) }
+                    lock.lock(); bufs.append(copy); lock.unlock()
+                }
+            }
+        }
+    }
+
+    private func convert(_ b: AVAudioPCMBuffer, to fmt: AVAudioFormat, cache: inout [String: AVAudioConverter]) throws -> AVAudioPCMBuffer {
+        if b.format == fmt { return b }
+        let key = "\(b.format)"
+        let conv: AVAudioConverter
+        if let c = cache[key] { conv = c } else {
+            guard let c = AVAudioConverter(from: b.format, to: fmt) else { throw NSError(domain: "Cheepify", code: 2, userInfo: [NSLocalizedDescriptionKey: "Unsupported audio format from the voice."]) }
+            cache[key] = c; conv = c
+        }
+        let cap = AVAudioFrameCount(Double(b.frameLength) * fmt.sampleRate / b.format.sampleRate) + 32
+        guard let out = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: cap) else { return b }
+        var fed = false
+        var err: NSError?
+        conv.convert(to: out, error: &err) { _, status in
+            if fed { status.pointee = .noDataNow; return nil }
+            fed = true
+            status.pointee = .haveData
+            return b
+        }
+        if let e = err { throw e }
+        return out
+    }
+
+    private func share(_ url: URL) {
+        guard let vc = bridge?.viewController else { return }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let pop = sheet.popoverPresentationController {
+            pop.sourceView = vc.view
+            pop.sourceRect = CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.maxY - 80, width: 1, height: 1)
+        }
+        var top = vc
+        while let p = top.presentedViewController { top = p }
+        top.present(sheet, animated: true)
+    }
+
+    private static func documents() throws -> URL {
+        try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    }
+
+    private static func safeName(_ s: String) -> String {
+        let cleaned = s.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || " -_".unicodeScalars.contains($0) }
+        let t = String(String.UnicodeScalarView(cleaned)).trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? "reading" : String(t.prefix(80))
+    }
+}

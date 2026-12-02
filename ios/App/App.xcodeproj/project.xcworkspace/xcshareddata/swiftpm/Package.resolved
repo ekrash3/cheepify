@@ -1,0 +1,14 @@
+{
+  "originHash" : "e920dab61d2f45ef1190fe048ee4a317915e4e49639f9877c4d781fb2d4dee14",
+  "pins" : [
+    {
+      "identity" : "swiftlame",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/hidden-spectrum/SwiftLAME",
+      "state" : {
+        "revision" : "e8256a8151594f47f103c742f684253c6c44871d"
+      }
+    }
+  ],
+  "version" : 3
+}

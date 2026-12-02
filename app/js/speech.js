@@ -136,3 +136,52 @@ export function createKokoroEngine(hooks) {
     stop() { this.pause(); },
   };
 }
+
+// ---------- iPhone app ----------
+// In the Capacitor build, a native plugin owns playback so it keeps reading with the
+// screen locked. JS hands it the whole reading once and follows its progress events.
+export const NATIVE = !!(globalThis.Capacitor && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform());
+
+export async function nativePlugins() {
+  if (!Capacitor.registerPlugin) {
+    // The native bridge alone doesn't expose plugins; Capacitor's core runtime (vendored) does.
+    await new Promise((ok, no) => {
+      const s = document.createElement('script');
+      s.src = new URL('../vendor/capacitor.js', import.meta.url).href;
+      s.onload = ok; s.onerror = () => no(new Error('Could not load the Capacitor runtime'));
+      document.head.appendChild(s);
+    });
+  }
+  return { speech: Capacitor.registerPlugin('CheepifySpeech'), app: Capacitor.registerPlugin('App') };
+}
+
+export async function nativeVoices(plugin) {
+  const { voices } = await plugin.voices();
+  return voices.map(v => ({
+    id: v.id, lang: v.lang, quality: v.quality, novelty: v.novelty, localService: true,
+    name: v.name,
+  }));
+}
+
+export function createNativeEngine(plugin, hooks) {
+  // Calls run in order, so play never overtakes the load before it.
+  let chain = Promise.resolve();
+  const q = f => (chain = chain.then(f).catch(e => hooks.onError('The voice failed: ' + (e.message || e))));
+  plugin.addListener('sentence', d => hooks.onSentence(d.index));
+  plugin.addListener('state', d => hooks.onNativeState(d));
+  return {
+    name: 'native',
+    maxRate: 3,
+    plugin,
+    load(S, info) { q(() => plugin.load({ sentences: S, ...info })); },
+    setVoice(v) { q(() => plugin.setVoice({ id: v ? v.id : '' })); },
+    setRate(r) { q(() => plugin.setRate({ rate: r })); },
+    start(S, i) { q(() => plugin.play({ index: i })); },
+    seek(i) { q(() => plugin.seek({ index: i })); },
+    pause() { q(() => plugin.pause()); },
+    stop() { q(() => plugin.stop()); },
+    setSleep(o) { q(() => plugin.setSleep(o)); },
+    clearSleep() { q(() => plugin.clearSleep()); },
+    state() { return chain.then(() => plugin.state()); },
+  };
+}

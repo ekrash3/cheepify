@@ -8,6 +8,7 @@
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Atkinson Hyperlegible",system-ui,sans-serif;overflow-x:clip}
 .wrap{max-width:680px;margin:0 auto;padding:clamp(24px,5vw,56px) max(5vw,18px) 210px}
+.native .wrap{padding-top:calc(16px + env(safe-area-inset-top))}
 h1{font:600 clamp(34px,6vw,48px)/1.05 Literata,Georgia,serif;margin:0 0 8px;text-wrap:balance}
 .brand{display:flex;align-items:center;gap:12px}.brand svg{width:46px;height:46px;flex:none}
 .sub{color:var(--mute);margin:0 0 28px}

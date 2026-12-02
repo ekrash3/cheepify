@@ -6,6 +6,7 @@ It runs as:
 
 - **A web app** you can install on your phone or computer (Add to Home Screen, or Install in Chrome/Edge). Works offline.
 - **A Chrome extension** that opens in the side panel and adds the page you're reading with one click.
+- **An iPhone app** (installed from Xcode) that keeps reading with the screen locked, with play/pause on the lock screen.
 
 Everything stays on your device. There are no accounts, no servers and no tracking.
 
@@ -19,7 +20,7 @@ Everything stays on your device. There are no accounts, no servers and no tracki
 - **Reading:** tap any sentence to jump there, speed from 0.75× to 3×, adjustable text size, a time-left estimate, and keyboard shortcuts.
 - **Library:** folders, progress bars, and backup and restore as a single JSON file.
 - **Sleep timer:** 5 to 60 minutes, or the end of the section, chapter or reading. It always stops at the end of a sentence, and a running timer has a +5 minutes button.
-- **Export MP3** (web app): render a whole reading, a chapter or the rest of it with a Kokoro voice, then play it anywhere, including with your phone locked.
+- **Export MP3**: render a whole reading, a chapter or the rest of it, then play it anywhere. The web app uses a Kokoro voice. The iPhone app uses any iPhone voice and saves to Files, On My iPhone, Cheepify.
 - **Notes:** add a note with the note button, the **N** key, a long-press on a sentence (touch) or a right-click (mouse). Dictation works where the browser supports it (Chrome, Edge). On iPhone, use the keyboard's microphone. Each reading's notes export as Markdown.
 
 ### Keyboard shortcuts
@@ -42,6 +43,28 @@ Open the hosted app (GitHub Pages) and install it from your browser:
 - **iPhone / iPad:** Share, then Add to Home Screen.
 - **Android:** the Install prompt, or menu, then Install app.
 - **Desktop Chrome / Edge:** the install icon in the address bar.
+
+### iPhone app
+
+The iPhone app wraps the web app with [Capacitor](https://capacitorjs.com) and adds a native player (`ios/App/App/CheepifySpeech.swift`). It holds the whole reading, so it keeps going after the phone locks. You also get lock-screen and AirPods controls, a sleep timer that works while locked, pausing for calls, the Enhanced and Premium iPhone voices, and MP3 export to the Files app.
+
+You need a Mac with Xcode and a free Apple ID. There's no App Store involved.
+
+```bash
+npm install
+npm run ios            # copies app/ into the iOS project and opens Xcode
+```
+
+1. In Xcode, open Settings, then Accounts, and add your Apple ID. A free Personal Team works.
+2. Select the **App** target, then **Signing & Capabilities**. Set Team to your Personal Team. If Xcode says the bundle ID `com.ekrash.cheepify` is taken, change it to something unique. Background Modes (Audio) is already on.
+3. On the iPhone: connect it by cable once and tap **Trust**. Then turn on Settings, Privacy & Security, **Developer Mode**. The phone restarts.
+4. Pick the iPhone as the run destination and press **Run**. The first time, trust the developer certificate on the phone: Settings, General, VPN & Device Management.
+5. Optional: in Xcode, open Window, then Devices and Simulators, and check **Connect via network** so later installs work over Wi-Fi.
+6. Free installs expire after 7 days. When Cheepify stops opening, open the project and press Run again. Your library and notes survive, because the bundle ID stays the same.
+
+After changing anything in `app/`, run `npm run sync:ios` (or `npm run ios`) before you build in Xcode.
+
+For better voices, go to Settings, Accessibility, Spoken Content, Voices, English. Download a voice marked Enhanced or Premium, then reopen Cheepify. Siri's own voices aren't available to apps. Kokoro isn't in the iPhone app yet.
 
 ### Chrome extension
 
@@ -72,7 +95,10 @@ app/                 the web app (deployed to GitHub Pages as-is)
   js/speech.js       device voices and the Kokoro engine
   js/kokoro-worker.js  runs Kokoro off the main thread
   vendor/            pdf.js, mammoth, JSZip, Readability (vendored so the extension works offline)
+  vendor/capacitor.js  Capacitor's runtime, loaded only inside the iPhone app
 extension/           manifest.json and background.js for the Chrome extension
+ios/                 the iPhone app (Capacitor). CheepifySpeech.swift is the native player
+capacitor.config.json
 scripts/             build-extension.mjs
 ```
 
@@ -80,7 +106,7 @@ When you change files in `app/`, bump `VERSION` in `app/sw.js` so installed copi
 
 ### Known limits
 
-- Phones stop live web speech when the screen locks. Keep the screen on while listening, or export an MP3. A native iPhone app that keeps reading while locked is planned in [docs/ios-app-plan.md](docs/ios-app-plan.md).
+- Phones stop live web speech when the screen locks. In the web app, keep the screen on or export an MP3. The iPhone app doesn't have this limit ([docs/ios-app-plan.md](docs/ios-app-plan.md)).
 - Web pages can't use Siri's voices or voices inside other apps, only the voices the system exposes to the browser.
 - Kokoro isn't available in the extension, because Chrome extensions can't load the model runtime from a CDN.
 - Each browser and device keeps its own library. Use Backup to move readings between them.
@@ -88,7 +114,7 @@ When you change files in `app/`, bump `VERSION` in `app/sw.js` so installed copi
 
 ## Credits
 
-[pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0), [lamejs](https://github.com/zhuker/lamejs) (LGPL-3.0), [mammoth.js](https://github.com/mwilliamson/mammoth.js) (BSD-2-Clause), [JSZip](https://github.com/Stuk/jszip) (MIT), [Readability](https://github.com/mozilla/readability) (Apache-2.0), [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) and [kokoro-js](https://www.npmjs.com/package/kokoro-js) (Apache-2.0).
+[pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0), [lamejs](https://github.com/zhuker/lamejs) (LGPL-3.0), [mammoth.js](https://github.com/mwilliamson/mammoth.js) (BSD-2-Clause), [JSZip](https://github.com/Stuk/jszip) (MIT), [Readability](https://github.com/mozilla/readability) (Apache-2.0), [Capacitor](https://capacitorjs.com) (MIT), [LAME](https://lame.sourceforge.io) via [SwiftLAME](https://github.com/hidden-spectrum/SwiftLAME) (LGPL, iPhone MP3 export; built from source as a Swift package), [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) and [kokoro-js](https://www.npmjs.com/package/kokoro-js) (Apache-2.0).
 
 ## License
 

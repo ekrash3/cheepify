@@ -1,5 +1,7 @@
 # iPhone app: build plan (handoff)
 
+> **Status (2026-12-01): built.** See the README's iPhone app section for install steps. Differences from this plan: JS-initiated play/pause don't echo `state` events, there's an added `seek({ index })` so lock-screen play starts where you tapped, and `saveFile` backs notes and backups, because web views can't download. Native also keeps the last position in UserDefaults, so a reading continued while locked isn't lost if iOS closes the app.
+
 This is a build brief for a Claude Code session on the maintainer's Mac. Goal: a Cheepify iPhone app that **keeps reading with the screen locked**, installed for free from Xcode, with no App Store.
 
 ## Why a native app
