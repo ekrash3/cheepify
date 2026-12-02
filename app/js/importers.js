@@ -1,6 +1,6 @@
 // File importers: PDF, Word, EPUB, HTML and plain text. Libraries are vendored
 // so the same code runs in the web app and in the Chrome extension.
-import { textToParas, htmlParas, finishParas } from './text.js';
+import { textToParas, htmlParas, finishParas, CHAPTER } from './text.js';
 
 const loaded = {};
 export function loadScript(name) {
@@ -105,7 +105,9 @@ async function readEpub(file, status) {
   for (let i = 0; i < spine.length; i++) {
     status(`Reading section ${i + 1} of ${spine.length}…`);
     const f = zip.file(resolve(spine[i]));
-    if (f) paras.push(...htmlParas(await f.async('text')));
+    if (!f) continue;
+    const ps = htmlParas(await f.async('text'));
+    if (ps.length) paras.push(CHAPTER, ...ps);
   }
   return { paras, title: opf.getElementsByTagNameNS('*', 'title')[0]?.textContent?.trim() };
 }

@@ -99,3 +99,11 @@ article span.press{background:light-dark(#fff3a8,#5a4d00)}
 .as-btn{display:inline-grid;place-items:center;cursor:pointer}
 .foot{margin-top:48px;color:var(--mute);font-size:14px}.foot a{color:inherit}
 @media (display-mode: standalone){.foot{display:none}}
+
+.sleeprow{display:flex;gap:8px;align-items:center;justify-content:center;margin-top:6px;font-size:14px;font-weight:700}
+.ghost.sm{min-height:36px;padding:0 12px;font-size:14px}
+#sleepbtn.on{background:var(--mark);color:var(--markink)}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.grid .ghost{border-radius:12px;padding:0 8px}
+.bar.big{height:8px;margin:14px 0 4px}
+.bar.big i{transition:width .3s}

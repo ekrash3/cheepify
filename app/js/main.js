@@ -1,7 +1,7 @@
-import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading } from './text.js';
-import { readFile } from './importers.js';
+import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure } from './text.js';
+import { readFile, loadScript } from './importers.js';
 import * as store from './store.js';
-import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, KOKORO_VOICES } from './speech.js';
+import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, KOKORO_VOICES } from './speech.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -106,14 +106,14 @@ $('lib').addEventListener('change', e => { const s = e.target.closest('[data-mv]
 async function addReading(title, paras, source, url) {
   if (!paras.length) { setStatus('No readable text found.', true); return; }
   const r = toReading(title, paras);
-  const meta = { id: store.newId(), title: r.title, folder: $('addto').value, n: r.n, words: r.words, pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '' };
+  const meta = { id: store.newId(), title: r.title, folder: $('addto').value, n: r.n, words: r.words, chapters: r.chapters, pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '' };
   try { await store.addReading(meta, r.paras); } catch (e) { setStatus('Could not save: ' + e.message, true); return; }
   setStatus('');
   openDoc(meta.id, r.paras, meta);
 }
 
 // ---------- reader ----------
-let doc = null, S = [], spans = [], cum = [], cur = 0, playing = false;
+let doc = null, S = [], spans = [], cum = [], cur = 0, playing = false, struct = { sections: [], chapters: [] }, paraEnd = new Set();
 async function openDoc(id, paras, meta) {
   meta = meta || lib.find(d => d.id === id);
   if (!meta) return;
@@ -126,6 +126,9 @@ async function openDoc(id, paras, meta) {
   $('art').innerHTML = paras.map(p => '<p>' + p.map(s => `<span data-i="${k++}">${esc(s)} </span>`).join('') + '</p>').join('');
   spans = [...$('art').querySelectorAll('span')];
   cum = []; let w = 0; for (const s of S) { cum.push(w); w += s.split(/\s+/).length; } cum.push(w);
+  struct = structure(paras, meta.chapters || []);
+  paraEnd = new Set(); { let e = -1; for (const p of paras) { e += p.length; paraEnd.add(e); } }
+  clearSleep();
   $('doctitle').textContent = doc.title;
   $('seek').max = Math.max(0, S.length - 1);
   $('home').hidden = true; $('reader').hidden = false; $('player').hidden = false;
@@ -152,8 +155,16 @@ function flushPos() { clearTimeout(posT); if (doc) store.patchReading(doc.id, { 
 
 // ---------- engines ----------
 const hooks = {
-  onSentence(i) { cur = i; mark(true); },
-  onEnd() { cur = S.length - 1; playing = false; icon(); releaseLock(); mark(); flushPos(); pnote('Finished.'); },
+  onSentence(i) {
+    cur = i; mark(true);
+    if (sleep && ((sleep.kind === 'min' && sleep.expired) || (sleep.kind === 'at' && i >= sleep.stopAt))) {
+      playing = false; icon(); releaseLock(); dev.stop(); kok && kok.stop(); flushPos(); clearSleep();
+      pnote('The sleep timer stopped playback. Sleep well.');
+      return false;
+    }
+    return true;
+  },
+  onEnd() { cur = S.length - 1; playing = false; icon(); releaseLock(); mark(); flushPos(); clearSleep(); pnote('Finished.'); },
   onError(msg) { playing = false; icon(); releaseLock(); pnote(msg); },
   onBusy(b) { if (b) pnote('Preparing the voice…'); else pnote('Keep the screen on while listening. Phones pause web audio when locked.'); },
 };
@@ -180,8 +191,97 @@ function jump(i) {
   const was = playing;
   dev.stop(); kok && kok.stop();
   cur = i; mark(true);
+  if (sleep && sleep.kind === 'at') sleep.stopAt = stopFor(sleep.at);
   if (was) { playing = true; engine().start(S, cur); }
 }
+
+// ---------- sleep timer ----------
+let sleep = null, sleepTick = null;
+const nextIn = list => { const n = list.find(x => x > cur); return n == null ? S.length : n; };
+const stopFor = at => at === 'end' ? S.length : nextIn(at === 'section' ? struct.sections : struct.chapters);
+function clearSleep() { sleep = null; clearInterval(sleepTick); $('sleeprow').hidden = true; $('sleepbtn').classList.remove('on'); }
+function showSleep() {
+  if (!sleep) return clearSleep();
+  $('sleeprow').hidden = false; $('sleepbtn').classList.add('on');
+  if (sleep.kind === 'min') {
+    const left = Math.max(0, sleep.until - Date.now());
+    if (!left) { sleep.expired = true; if (!playing) { clearSleep(); return; } $('sleepleft').textContent = 'Stopping after this sentence'; return; }
+    const m = Math.floor(left / 60000), s = Math.floor(left / 1000) % 60;
+    $('sleepleft').textContent = `Sleep in ${m}:${String(s).padStart(2, '0')}`;
+  } else {
+    $('sleepleft').textContent = { section: 'Stopping at the end of this section', chapter: 'Stopping at the end of this chapter', end: 'Stopping at the end of the reading' }[sleep.at];
+  }
+}
+function setSleep(opt) {
+  clearInterval(sleepTick);
+  sleep = opt.min ? { kind: 'min', until: Date.now() + opt.min * 60000 } : { kind: 'at', at: opt.at, stopAt: stopFor(opt.at) };
+  showSleep();
+  sleepTick = setInterval(showSleep, 1000);
+}
+$('sleepbtn').onclick = () => { $('sleepsheet').hidden = false; };
+$('sleepcancel').onclick = () => { $('sleepsheet').hidden = true; };
+$('sleepsheet').addEventListener('click', e => {
+  if (e.target.id === 'sleepsheet') { $('sleepsheet').hidden = true; return; }
+  const b = e.target.closest('[data-min],[data-at]'); if (!b) return;
+  setSleep(b.dataset.min ? { min: +b.dataset.min } : { at: b.dataset.at });
+  $('sleepsheet').hidden = true;
+});
+$('sleepplus').onclick = () => {
+  if (sleep && sleep.kind === 'min') { sleep.until = Math.max(sleep.until, Date.now()) + 5 * 60000; sleep.expired = false; showSleep(); }
+  else setSleep({ min: 5 });
+};
+$('sleepoff').onclick = clearSleep;
+
+// ---------- MP3 export (Kokoro) ----------
+let exporting = null;
+if (kokoroSupported()) $('expbtn').hidden = false;
+$('exvoice').innerHTML = KOKORO_VOICES.map(([id, n, a]) => `<option value="${id}">${n} · ${a}</option>`).join('');
+$('expbtn').onclick = () => {
+  $('exvoice').value = prefs.voice.startsWith('k:') ? prefs.voice.slice(2) : 'af_heart';
+  $('exstatus').textContent = prefs.kokoro ? '' : 'The first export downloads the Kokoro model (about 90 MB) once.';
+  $('exbar').hidden = true; $('exgo').hidden = false; $('excancel').textContent = 'Close';
+  $('expsheet').hidden = false;
+};
+$('excancel').onclick = () => { if (exporting) exporting.cancel = true; else $('expsheet').hidden = true; };
+$('exgo').onclick = async () => {
+  if (exporting) return;
+  pause();
+  const job = exporting = { cancel: false };
+  $('exgo').hidden = true; $('excancel').textContent = 'Cancel';
+  try {
+    if (!prefs.kokoro) { prefs.kokoro = true; $('kokoro').checked = true; savePrefs(); buildVoices(); }
+    $('exstatus').textContent = 'Loading the Kokoro voice…';
+    await loadKokoro(p => { if (p.status === 'progress' && p.total) $('exstatus').textContent = `Downloading the Kokoro model… ${Math.round(100 * p.loaded / p.total)}%`; });
+    await loadScript('lame.min.js');
+    const range = $('exrange').value;
+    let a = 0, b = S.length;
+    if (range === 'from') a = cur;
+    if (range === 'chapter') { const ch = struct.chapters; a = [0, ...ch].filter(x => x <= cur).pop(); b = nextIn(ch); }
+    const voice = $('exvoice').value, speed = +$('exspeed').value, out = [];
+    let enc = null, t0 = Date.now();
+    $('exbar').hidden = false; grabLock();
+    for (let i = a; i < b; i++) {
+      if (job.cancel) throw new Error('cancelled');
+      const d = await kokoroGenerate(S[i], voice, speed);
+      if (!enc) enc = new globalThis.lamejs.Mp3Encoder(1, d.sr, 64);
+      const gap = Math.round(d.sr * (paraEnd.has(i) ? 0.45 : 0.12));
+      const pcm = new Int16Array(d.audio.length + gap);
+      for (let k = 0; k < d.audio.length; k++) { const v = Math.max(-1, Math.min(1, d.audio[k])); pcm[k] = v < 0 ? v * 0x8000 : v * 0x7fff; }
+      for (let k = 0; k < pcm.length; k += 1152) { const m = enc.encodeBuffer(pcm.subarray(k, k + 1152)); if (m.length) out.push(new Uint8Array(m)); }
+      const doneN = i - a + 1, total = b - a, per = (Date.now() - t0) / doneN, mins = Math.ceil(per * (total - doneN) / 60000);
+      $('exbar').firstElementChild.style.width = (100 * doneN / total) + '%';
+      $('exstatus').textContent = `Rendering sentence ${doneN} of ${total}${doneN > 3 ? ` · about ${mins} min left` : ''}`;
+    }
+    if (enc) { const m = enc.flush(); if (m.length) out.push(new Uint8Array(m)); }
+    const part = range === 'chapter' ? ' - chapter' : range === 'from' ? ` - from ${pctAt(a)}%` : '';
+    download(`${safeName(doc.title)}${part}.mp3`, new Blob(out, { type: 'audio/mpeg' }), 'audio/mpeg');
+    $('exstatus').textContent = 'Done. Your MP3 is in your downloads.';
+  } catch (e) {
+    $('exstatus').textContent = e.message === 'cancelled' ? 'Export cancelled.' : 'Export failed: ' + e.message;
+  }
+  exporting = null; releaseLock();
+  $('exgo').hidden = false; $('exgo').textContent = 'Export again'; $('excancel').textContent = 'Close';
+};
 $('pp').onclick = () => playing ? pause() : play();
 $('prev').onclick = () => jump(cur - 1);
 $('next').onclick = () => jump(cur + 1);
@@ -348,7 +448,7 @@ function notesMd() {
 }
 function download(name, text, type) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.href = URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type }));
   a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -366,6 +466,8 @@ $('smaller').onclick = () => setFs(-2);
 $('bigger').onclick = () => setFs(2);
 $('back').onclick = () => { stopAll(); doc = null; $('reader').hidden = true; $('player').hidden = true; $('home').hidden = false; refresh(); window.scrollTo(0, 0); };
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('sleepsheet').hidden) { $('sleepsheet').hidden = true; return; }
+  if (e.key === 'Escape' && !$('expsheet').hidden && !exporting) { $('expsheet').hidden = true; return; }
   if (!$('sheet').hidden) { if (e.key === 'Escape') closeNote(false); else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) saveNote(); return; }
   if ($('reader').hidden || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'n' || e.key === 'N') { e.preventDefault(); openNote(cur, true); }

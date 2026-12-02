@@ -76,7 +76,7 @@
   <section id="reader" hidden>
     <div class="top">
       <button class="ghost" id="back">&larr; Readings</button>
-      <div class="sz"><button class="ghost" id="gonotes">Notes</button><button class="ghost" id="smaller" aria-label="Smaller text">A&minus;</button><button class="ghost" id="bigger" aria-label="Bigger text">A+</button></div>
+      <div class="sz"><button class="ghost" id="expbtn" hidden>Export MP3</button><button class="ghost" id="gonotes">Notes</button><button class="ghost" id="smaller" aria-label="Smaller text">A&minus;</button><button class="ghost" id="bigger" aria-label="Bigger text">A+</button></div>
     </div>
     <h1 id="doctitle"></h1>
     <article id="art"></article>
@@ -104,6 +104,32 @@
   </div>
 </div>
 
+<div class="sheet" id="sleepsheet" hidden>
+  <div class="sin" role="dialog" aria-modal="true" aria-labelledby="slh">
+    <h3 id="slh">Sleep timer</h3>
+    <p class="note">Playback stops at the end of a sentence.</p>
+    <div class="grid" id="sleepopts">
+      <button class="ghost" data-min="5">5 min</button><button class="ghost" data-min="10">10 min</button><button class="ghost" data-min="15">15 min</button>
+      <button class="ghost" data-min="30">30 min</button><button class="ghost" data-min="45">45 min</button><button class="ghost" data-min="60">60 min</button>
+      <button class="ghost" data-at="section">End of section</button><button class="ghost" data-at="chapter">End of chapter</button><button class="ghost" data-at="end">End of reading</button>
+    </div>
+    <div class="row"><button class="ghost" id="sleepcancel">Close</button></div>
+  </div>
+</div>
+
+<div class="sheet" id="expsheet" hidden>
+  <div class="sin" role="dialog" aria-modal="true" aria-labelledby="exh">
+    <h3 id="exh">Export MP3</h3>
+    <p class="note">Renders the reading with a Kokoro voice on this device and saves an MP3 you can play anywhere, including with your phone locked. A laptop renders roughly 2 to 5 times faster than real time.</p>
+    <div class="row"><label class="lbl" for="exvoice">Voice</label><select class="field" id="exvoice"></select></div>
+    <div class="row"><label class="lbl" for="exrange">Part</label><select class="field" id="exrange"><option value="all">Whole reading</option><option value="from">From where I am</option><option value="chapter">This chapter</option></select></div>
+    <div class="row"><label class="lbl" for="exspeed">Speed</label><select class="field" id="exspeed"><option value="0.9">0.9×</option><option value="1" selected>1×</option><option value="1.15">1.15×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select></div>
+    <div class="bar big" id="exbar" hidden><i></i></div>
+    <p class="note" id="exstatus"></p>
+    <div class="row"><button class="pill" id="exgo">Start export</button><button class="ghost" id="excancel">Close</button></div>
+  </div>
+</div>
+
 <div class="player" id="player" hidden>
   <div class="pin">
     <input class="seek" id="seek" type="range" min="0" max="0" value="0" aria-label="Position">
@@ -114,6 +140,7 @@
         <button class="ib play" id="pp" aria-label="Play"><svg viewBox="0 0 24 24"><path id="ppath" d="M8 5v14l11-7z"/></svg></button>
         <button class="ib" id="next" aria-label="Next sentence"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
         <button class="ib" id="notebtn" aria-label="Add a note here (N)" title="Add a note here (N)"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H8l-4 4zM7 8v2h10V8zm0 4v2h7v-2z"/></svg></button>
+        <button class="ib" id="sleepbtn" aria-label="Sleep timer" title="Sleep timer"><svg viewBox="0 0 24 24"><path d="M14.5 3.2A9 9 0 1 0 20.8 15 7.2 7.2 0 0 1 14.5 3.2z"/></svg></button>
       </div>
       <div class="opts">
         <button class="ghost rate" id="rdown" aria-label="Slower">&minus;</button>
@@ -122,6 +149,7 @@
         <select id="voice" aria-label="Voice"></select>
       </div>
     </div>
+    <div class="sleeprow" id="sleeprow" hidden><span id="sleepleft"></span><button class="ghost sm" id="sleepplus">+5 min</button><button class="ghost sm" id="sleepoff">Turn off</button></div>
     <div class="note" id="pnote">Keep the screen on while listening. Phones pause web audio when locked.</div>
   </div>
 </div>

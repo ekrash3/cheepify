@@ -18,6 +18,8 @@ Everything stays on your device. There are no accounts, no servers and no tracki
   - Optional **Kokoro** natural voices that run on your device (web app only). They download once (about 90 MB) when you switch them on.
 - **Reading:** tap any sentence to jump there, speed from 0.75× to 3×, adjustable text size, a time-left estimate, and keyboard shortcuts.
 - **Library:** folders, progress bars, and backup and restore as a single JSON file.
+- **Sleep timer:** 5 to 60 minutes, or the end of the section, chapter or reading. It always stops at the end of a sentence, and a running timer has a +5 minutes button.
+- **Export MP3** (web app): render a whole reading, a chapter or the rest of it with a Kokoro voice, then play it anywhere, including with your phone locked.
 - **Notes:** add a note with the note button, the **N** key, a long-press on a sentence (touch) or a right-click (mouse). Dictation works where the browser supports it (Chrome, Edge). On iPhone, use the keyboard's microphone. Each reading's notes export as Markdown.
 
 ### Keyboard shortcuts
@@ -78,7 +80,7 @@ When you change files in `app/`, bump `VERSION` in `app/sw.js` so installed copi
 
 ### Known limits
 
-- Phones stop web audio when the screen locks. Keep the screen on while listening (Cheepify asks the browser to keep it awake where it can).
+- Phones stop live web speech when the screen locks. Keep the screen on while listening, or export an MP3. A native iPhone app that keeps reading while locked is planned in [docs/ios-app-plan.md](docs/ios-app-plan.md).
 - Web pages can't use Siri's voices or voices inside other apps, only the voices the system exposes to the browser.
 - Kokoro isn't available in the extension, because Chrome extensions can't load the model runtime from a CDN.
 - Each browser and device keeps its own library. Use Backup to move readings between them.
@@ -86,7 +88,7 @@ When you change files in `app/`, bump `VERSION` in `app/sw.js` so installed copi
 
 ## Credits
 
-[pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0), [mammoth.js](https://github.com/mwilliamson/mammoth.js) (BSD-2-Clause), [JSZip](https://github.com/Stuk/jszip) (MIT), [Readability](https://github.com/mozilla/readability) (Apache-2.0), [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) and [kokoro-js](https://www.npmjs.com/package/kokoro-js) (Apache-2.0).
+[pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0), [lamejs](https://github.com/zhuker/lamejs) (LGPL-3.0), [mammoth.js](https://github.com/mwilliamson/mammoth.js) (BSD-2-Clause), [JSZip](https://github.com/Stuk/jszip) (MIT), [Readability](https://github.com/mozilla/readability) (Apache-2.0), [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) and [kokoro-js](https://www.npmjs.com/package/kokoro-js) (Apache-2.0).
 
 ## License
 

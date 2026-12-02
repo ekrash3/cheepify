@@ -19,6 +19,7 @@ export function clean(t, o) {
 export function finishParas(ps, o) {
   const out = [];
   for (const p of ps) {
+    if (p === CHAPTER) { out.push(p); continue; }
     if (o.refs && /^(references|bibliography|works cited|literature cited)\.?$/i.test(p.trim()) && out.length > 3) break;
     const c = clean(p, o);
     if (c && /[\p{L}\p{N}]/u.test(c)) out.push(c);
@@ -66,14 +67,46 @@ export function htmlParas(d) {
   return ps.length ? ps : textToParas(d.body ? d.body.textContent : '');
 }
 
-// Turn cleaned paragraphs into the stored shape: an array of sentence arrays.
+// Importers put this paragraph where a new chapter starts (e.g. each EPUB section).
+export const CHAPTER = '\u27e6chapter\u27e7';
+
+// Turn cleaned paragraphs into the stored shape: an array of sentence arrays,
+// plus the sentence index where each chapter starts.
 export function toReading(title, paras) {
-  const p = paras.map(sentences).filter(a => a.length);
+  const p = [], chapters = [];
+  let n = 0, pendingChapter = false;
+  for (const para of paras) {
+    if (para === CHAPTER) { pendingChapter = true; continue; }
+    const s = sentences(para);
+    if (!s.length) continue;
+    if (pendingChapter && n > 0) chapters.push(n);
+    pendingChapter = false;
+    p.push(s);
+    n += s.length;
+  }
   const flat = p.flat();
   return {
     title: (title || (flat[0] || 'Untitled').slice(0, 70)).slice(0, 140),
     paras: p,
+    chapters,
     n: flat.length,
     words: flat.join(' ').split(/\s+/).filter(Boolean).length,
   };
+}
+
+// A short one-line paragraph with no closing punctuation reads like a heading.
+export const isHeading = p => p.length === 1 && p[0].length <= 90 && p[0].split(/\s+/).length <= 14 && !/[.!?,;:]["\u201d')\]]?$/.test(p[0]);
+const CHAPTER_WORD = /^(chapter|part|book|lecture|unit|module)\b|^[IVXLC]+\.?\s+\S|^\d{1,2}[.)]?\s+[A-Z]/i;
+
+// Sentence indices where sections and chapters start, for the sleep timer and export.
+export function structure(paras, chapters = []) {
+  const heads = [], chapHeads = [];
+  let i = 0;
+  for (const p of paras) {
+    if (i > 0 && isHeading(p)) { heads.push(i); if (CHAPTER_WORD.test(p[0])) chapHeads.push(i); }
+    i += p.length;
+  }
+  const ch = chapters.length ? chapters : chapHeads.length ? chapHeads : heads;
+  const sections = [...new Set([...heads, ...ch])].sort((a, b) => a - b);
+  return { sections, chapters: ch };
 }

@@ -23,13 +23,13 @@ export function createDeviceEngine(hooks) {
         if (t !== tok) return;
         errs = 0;
         if (i >= S.length - 1) return hooks.onEnd();
-        hooks.onSentence(i + 1);
+        if (hooks.onSentence(i + 1) === false) return; // e.g. the sleep timer stopped here
         this.start(S, i + 1);
       };
       u.onerror = e => {
         if (t !== tok || /interrupted|canceled/.test(e.error)) return;
         if (++errs > 3) return hooks.onError('The voice stopped responding. Try another voice or reload the page.');
-        hooks.onSentence(i + 1);
+        if (hooks.onSentence(i + 1) === false) return;
         this.start(S, i + 1);
       };
       this.u = u; // keep a reference so Chrome doesn't garbage-collect it mid-sentence
@@ -76,6 +76,13 @@ export function loadKokoro(onProgress) {
   return ready;
 }
 
+// Raw audio for one sentence: { audio: Float32Array, sr }. Used by MP3 export.
+export async function kokoroGenerate(text, voice, speed) {
+  if (!ready) throw new Error('Kokoro is not loaded');
+  await ready;
+  return generate(text, voice, speed);
+}
+
 function generate(text, voice, speed) {
   const id = ++seq;
   return new Promise((ok, no) => { pending.set(id, { ok, no }); worker.postMessage({ type: 'gen', id, text, voice, speed }); });
@@ -120,7 +127,7 @@ export function createKokoroEngine(hooks) {
       src.onended = () => {
         if (t !== tok) return;
         if (i >= S.length - 1) return hooks.onEnd();
-        hooks.onSentence(i + 1);
+        if (hooks.onSentence(i + 1) === false) return;
         this.start(S, i + 1);
       };
       src.start();
