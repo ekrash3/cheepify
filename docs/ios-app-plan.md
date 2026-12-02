@@ -3,6 +3,17 @@
 > **Status (2026-12-01): steps 1 to 4 are built. Step 5 (web app defaults to Kokoro) isn't done yet.** Install steps are in the README's iPhone app section. Differences from this plan:
 > - **Model delivery:** the Kokoro model is bundled in the app, not downloaded on first launch, on the maintainer's call. It's `kokoro-int8-multi-lang-v1_0`, trimmed to English (about 143 MB), fetched by `scripts/fetch-kokoro-model.sh`. Heart is speaker id 3, read from the model's own `speaker2id` metadata. The 28 English voices are offered.
 > - **sherpa-onnx version:** pinned to 1.13.8, not 2.x. The 2.x Kokoro front end only uses a lexicon and skips any word that isn't in it. In a test it dropped "articles", "1985", "Bourdieu" and "42". 1.13.8 falls back to espeak-ng. Measured RTF on an M-series Mac is about 0.5 (2 threads).
+> - **After the first on-phone test (2026-12-02):**
+>   - Kokoro loads, warms up and benchmarks 2, 3 or 4 threads at launch.
+>   - It buffers about 50 seconds of audio ahead, with a short first piece after play, seek or a voice change.
+>   - Generated audio is cached on disk per reading, voice and speed.
+>   - Silence fills the gap if generation falls behind, so the player is never idle while locked.
+>   - The last reading reopens after iOS closes the app.
+>   - Lock screen: only previous and next sentence.
+>   - The reader header is sticky, and swiping from the left edge goes back.
+>   - There's a Share Extension (App Group inbox) plus document types for Open in Cheepify.
+>   - MP3 export shows an estimate and warns when Cheepify goes to the background.
+>   - A debug line shows the RTF.
 > - **Additions:** JS-initiated play/pause don't echo `state` events. There's a `seek({ index })`, so lock-screen play starts where you tapped. `saveFile` backs notes and backups, because web views can't download. The last position is kept in UserDefaults, in case iOS closes the app while it's reading locked.
 
 This is a build brief for a Claude Code session on the maintainer's Mac. Goal: a Cheepify iPhone app that **reads in the Kokoro voice by default and keeps reading with the screen locked**, installed for free from Xcode, with no App Store.

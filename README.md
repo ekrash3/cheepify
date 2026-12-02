@@ -53,7 +53,10 @@ Install it from your browser:
 The iPhone app wraps the web app with [Capacitor](https://capacitorjs.com) and adds a native player (`ios/App/App/CheepifySpeech.swift`). It holds the whole reading, so it keeps going after the phone locks.
 
 - **Kokoro is the default voice (Heart).** It runs on the phone through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), with 28 English Kokoro voices (US and UK). Every voice iOS offers follows in the menu, Premium and Enhanced first, and voices you download in Settings appear without a restart. Kokoro goes up to 2×; device voices go to 3×.
-- You also get lock-screen and AirPods controls, a sleep timer that works while locked, pausing for calls, and MP3 export to the Files app (Kokoro by default, or any device voice).
+- You also get lock-screen and AirPods controls (previous and next sentence), a sleep timer that works while locked, pausing for calls, and MP3 export to the Files app (Kokoro by default, or any device voice).
+- **How Kokoro keeps up:** the model loads and warms up when the app opens. The first launch also measures which thread count is fastest on your phone, which takes a few seconds. Playback starts with a short first piece of the sentence, then keeps about 50 seconds of audio generated ahead. Generated audio is cached on disk for the open reading, so pause, rewind, re-reading and MP3 export reuse it. The cache is cleared when you close the reading, and it's capped at 400 MB. If generation ever falls behind, the player fills the gap with silence instead of stopping, so iOS keeps it running while the phone is locked. To check, turn on Voices, **Show Kokoro speed**: an RTF below 1.0 means it's keeping up.
+- **Add readings from other apps:** pick **Cheepify** in the share sheet for a web page, selected text, or a PDF, EPUB, Word, HTML or text file. Cheepify imports it the next time you open it, then opens the newest one. Web pages are fetched by the app and cleaned up with Readability. Files also offer **Open in Cheepify**. Sharing uses an App Group (`group.com.ekrash.cheepify`), which a free Personal Team can sign.
+- If iOS closes the app while it's reading in the background, Cheepify reopens that reading at the sentence it reached.
 - **The model is bundled in the app**, not downloaded on first launch. It's `kokoro-int8-multi-lang-v1_0` from sherpa-onnx's [tts-models release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models) (Kokoro-82M v1.0, int8, Apache-2.0). Only the English parts are kept, about 143 MB: the model, voices, tokens, the US English lexicon and the English espeak-ng dictionary. `npm run ios` downloads it into `ios/App/App/kokoro/` (gitignored, checksum-pinned) the first time.
 - sherpa-onnx is pinned to **1.13.8**. Its 2.x releases skip any word that's missing from the lexicon, such as names, numbers and much of an academic vocabulary. 1.13.8 falls back to espeak-ng for those words.
 
@@ -71,7 +74,7 @@ The first Xcode build also downloads sherpa-onnx and onnxruntime (Swift packages
 3. On the iPhone: connect it by cable once and tap **Trust**. Then turn on Settings, Privacy & Security, **Developer Mode**. The phone restarts.
 4. Pick the iPhone as the run destination and press **Run**. The first time, trust the developer certificate on the phone: Settings, General, VPN & Device Management.
 5. Optional: in Xcode, open Window, then Devices and Simulators, and check **Connect via network** so later installs work over Wi-Fi.
-6. Free installs expire after 7 days. When Cheepify stops opening, open the project and press Run again. Your library and notes survive, because the bundle ID stays the same.
+6. The first time, Xcode registers two app IDs (the app and its share extension) and the App Group. Both targets use the same Team. Free installs expire after 7 days. When Cheepify stops opening, open the project and press Run again. Your library and notes survive, because the bundle ID stays the same.
 
 After changing anything in `app/`, run `npm run sync:ios` (or `npm run ios`) before you build in Xcode.
 

@@ -27,6 +27,11 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         CAPPluginMethod(name: "exportAudio", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancelExport", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saveFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "closeReading", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "forgetReading", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "exportEstimate", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "fetchPage", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "takeInbox", returnType: CAPPluginReturnPromise),
     ]
 
     // Queue
@@ -50,7 +55,9 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     private let kokoro = KokoroEngine()
     private lazy var kplayer = KokoroPlayer(engine: kokoro)
     private var kokoroSid: Int?
-    private var useKokoro: Bool { kokoroSid != nil && kokoro.status == .ready }
+    // While the model is still loading (first launch measures the phone), Kokoro playback waits for it.
+    private var useKokoro: Bool { kokoroSid != nil && kokoro.status != .failed }
+    private var exportBackgroundObserver: NSObjectProtocol?
 
     // Sleep timer
     private var sleepUntil: Date?
@@ -73,10 +80,28 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             nc.addObserver(self, selector: #selector(onVoicesChanged), name: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil)
         }
         nc.addObserver(self, selector: #selector(onEngineConfigChange), name: .AVAudioEngineConfigurationChange, object: nil)
+        nc.addObserver(self, selector: #selector(onForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+        nc.addObserver(self, selector: #selector(onInboxChanged), name: .cheepifyInbox, object: nil)
+        // Load and warm up Kokoro now, in the background, so the first play is quick.
         kokoro.load()
+        // Keep cached audio only for the reading that may reopen after a relaunch.
+        let saved = UserDefaults.standard.dictionary(forKey: Self.posKey)
+        AudioCache.shared.removeAll(except: (saved?["open"] as? Bool ?? false) ? (saved?["id"] as? String ?? "") : "")
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.setupRemoteCommands()
+            self.kokoro.onStatus = { [weak self] in
+                guard let self = self else { return }
+                if self.kokoro.status == .failed && self.kokoroSid != nil && self.playing {
+                    self.kokoroSid = nil
+                    self.startPlaying(at: self.index, notify: false)
+                }
+                self.notifyListeners("kokoroStatus", data: ["status": self.kokoro.status.rawValue, "error": self.kokoro.error, "threads": self.kokoro.threads])
+            }
+            self.kplayer.onStats = { [weak self] buffered, waiting in
+                guard let self = self, UIApplication.shared.applicationState != .background else { return }
+                self.notifyListeners("kokoroStats", data: ["rtf": self.kokoro.rtf, "lastRtf": self.kokoro.lastRtf, "threads": self.kokoro.threads, "buffered": buffered, "waiting": waiting])
+            }
             self.kplayer.onStart = { [weak self] j in
                 guard let self = self else { return }
                 self.index = j
@@ -103,6 +128,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             self.paraEnds = Set(ends)
             self.kplayer.sentences = list
             self.kplayer.paraEnds = Set(ends)
+            self.kplayer.readingId = id
             self.kplayer.invalidate()
             self.title = t
             self.readingId = id
@@ -111,9 +137,33 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             for s in list { acc += s.split(whereSeparator: { $0.isWhitespace }).count; self.wordsBefore.append(acc) }
             self.index = max(0, min(start, max(0, list.count - 1)))
             self.clearSleepState()
+            self.savePosition()
             self.updateNowPlaying()
             call.resolve()
         }
+    }
+
+    /// The reader was closed: stop, forget its cached audio, and don't reopen it at launch.
+    @objc func closeReading(_ call: CAPPluginCall) {
+        let id = call.getString("id") ?? ""
+        DispatchQueue.main.async {
+            if id == self.readingId || id.isEmpty {
+                self.halt()
+                self.savePosition(open: false)
+                self.sentences = []
+                self.kplayer.sentences = []
+                self.updateNowPlaying()
+            }
+            if !id.isEmpty { AudioCache.shared.remove(id) }
+            call.resolve()
+        }
+    }
+
+    /// A reading was removed from the library.
+    @objc func forgetReading(_ call: CAPPluginCall) {
+        let id = call.getString("id") ?? ""
+        if !id.isEmpty { AudioCache.shared.remove(id) }
+        call.resolve()
     }
 
     @objc func play(_ call: CAPPluginCall) {
@@ -191,15 +241,12 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     }
 
     @objc func voices(_ call: CAPPluginCall) {
-        // Wait for the Kokoro model to finish loading (its queue is serial) so the answer is final.
-        kokoro.queue.async {
-            DispatchQueue.main.async { self.resolveVoices(call) }
-        }
+        DispatchQueue.main.async { self.resolveVoices(call) }
     }
 
     private func resolveVoices(_ call: CAPPluginCall) {
         var list: [[String: Any]] = []
-        if kokoro.status == .ready {
+        if kokoro.status != .failed {
             list += KokoroVoices.ordered.map {
                 ["id": "kokoro:" + $0.key, "name": $0.name, "lang": $0.lang, "quality": "kokoro", "backend": "kokoro", "novelty": false]
             }
@@ -215,7 +262,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             if #available(iOS 17.0, *) { novelty = v.voiceTraits.contains(.isNoveltyVoice) }
             return ["id": v.identifier, "name": v.name, "lang": v.language, "quality": q, "backend": "system", "novelty": novelty]
         }
-        call.resolve(["voices": list, "kokoro": ["status": kokoro.status.rawValue, "error": kokoro.error]])
+        call.resolve(["voices": list, "kokoro": ["status": kokoro.status.rawValue, "error": kokoro.error, "threads": kokoro.threads]])
     }
 
     @objc private func onVoicesChanged() {
@@ -261,6 +308,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
                 out["id"] = saved["id"] as? String ?? ""
                 out["index"] = saved["index"] as? Int ?? 0
                 out["t"] = saved["t"] as? Double ?? 0
+                out["open"] = saved["open"] as? Bool ?? false
             }
             call.resolve(out)
         }
@@ -275,6 +323,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             paused = false
         }
         activateSession()
+        configureRemoteCommands()
         playing = true
         interrupted = false
         if useKokoro {
@@ -402,9 +451,9 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         sleepStopAt = nil
     }
 
-    private func savePosition() {
+    private func savePosition(open: Bool = true) {
         guard !readingId.isEmpty else { return }
-        UserDefaults.standard.set(["id": readingId, "index": index, "t": Date().timeIntervalSince1970 * 1000], forKey: Self.posKey)
+        UserDefaults.standard.set(["id": readingId, "index": index, "t": Date().timeIntervalSince1970 * 1000, "open": open], forKey: Self.posKey)
     }
 
     // MARK: - Audio session
@@ -435,7 +484,8 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             } else {
                 let opts = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
                 if self.interrupted && opts.contains(.shouldResume) {
-                    self.startPlaying(at: nil)
+                    // The audio engine was stopped by the interruption; Kokoro restarts the sentence from cache.
+                    if self.useKokoro { self.paused = false; self.startPlaying(at: self.index) } else { self.startPlaying(at: nil) }
                 }
                 self.interrupted = false
             }
@@ -465,9 +515,26 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         }
         c.nextTrackCommand.addTarget { [weak self] _ in self?.skip(1); return .success }
         c.previousTrackCommand.addTarget { [weak self] _ in self?.skip(-1); return .success }
-        for cmd in [c.skipForwardCommand, c.skipBackwardCommand, c.seekForwardCommand, c.seekBackwardCommand, c.changePlaybackPositionCommand] {
+        configureRemoteCommands()
+    }
+
+    /// Lock screen and AirPods: previous and next sentence, never ±seconds skips. Re-applied on every
+    /// play, because anything else in the process that touches the command center can change it.
+    private func configureRemoteCommands() {
+        let c = MPRemoteCommandCenter.shared()
+        for cmd in [c.skipForwardCommand, c.skipBackwardCommand, c.seekForwardCommand, c.seekBackwardCommand,
+                    c.changePlaybackPositionCommand, c.changePlaybackRateCommand] as [MPRemoteCommand] {
+            cmd.removeTarget(nil)
             cmd.isEnabled = false
         }
+        for cmd in [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand, c.nextTrackCommand, c.previousTrackCommand] {
+            cmd.isEnabled = true
+        }
+        UIApplication.shared.beginReceivingRemoteControlEvents()
+    }
+
+    @objc private func onForeground() {
+        DispatchQueue.main.async { self.updateNowPlaying() }
     }
 
     private func skip(_ d: Int) {
@@ -528,9 +595,22 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             let list = Array(self.sentences[start..<end])
             let ends = Set(self.paraEnds.filter { $0 >= start && $0 < end }.map { $0 - start })
             self.exportCancelled = false
+            // Keep the screen awake, and say so if Cheepify is sent to the background mid-export.
             UIApplication.shared.isIdleTimerDisabled = true
+            var bgTask = UIBackgroundTaskIdentifier.invalid
+            bgTask = UIApplication.shared.beginBackgroundTask(withName: "cheepify-export") {
+                UIApplication.shared.endBackgroundTask(bgTask); bgTask = .invalid
+            }
+            self.exportBackgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.notifyListeners("exportBackground", data: [:])
+            }
             Task { @MainActor in
-                defer { UIApplication.shared.isIdleTimerDisabled = false; self.exportSynth = nil }
+                defer {
+                    UIApplication.shared.isIdleTimerDisabled = false
+                    self.exportSynth = nil
+                    if let o = self.exportBackgroundObserver { NotificationCenter.default.removeObserver(o); self.exportBackgroundObserver = nil }
+                    if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask) }
+                }
                 do {
                     let url = try await self.render(list, paraEnds: ends, voiceId: voiceId, rate: r, name: name)
                     call.resolve(["path": url.path, "name": url.lastPathComponent])
@@ -589,7 +669,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             if exportCancelled { throw CancellationError() }
             let buffers: [AVAudioPCMBuffer]
             if let sid = exportSid {
-                let samples = await kokoroSamples(text, sid: sid, speed: r)
+                let samples = await kokoroSamples(text, sid: sid, speed: max(0.7, min(2.0, r)))
                 guard let b = AVAudioPCMBuffer(pcmFormat: kFormat, frameCapacity: AVAudioFrameCount(max(1, samples.count))) else { continue }
                 b.frameLength = AVAudioFrameCount(samples.count)
                 if !samples.isEmpty { samples.withUnsafeBufferPointer { b.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) } }
@@ -633,10 +713,49 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         return out
     }
 
-    /// Generates one sentence with Kokoro on its queue (shared with playback, which is paused).
+    /// One sentence with Kokoro: from the playback cache when it's there, otherwise generated
+    /// (on the shared queue; playback is paused) and cached.
     private func kokoroSamples(_ text: String, sid: Int, speed: Float) async -> [Float] {
-        await withCheckedContinuation { cont in
-            kokoro.queue.async { cont.resume(returning: self.kokoro.generate(text, sid: sid, speed: speed)) }
+        let reading = readingId, player = kplayer
+        return await withCheckedContinuation { cont in
+            AudioCache.shared.io.async {
+                if let hit = player.cachedSentence(text, sid: sid, speed: speed) { cont.resume(returning: hit); return }
+                self.kokoro.queue.async {
+                    let s = self.kokoro.generate(text, sid: sid, speed: speed)
+                    if !s.isEmpty { AudioCache.shared.write(reading, AudioCache.key(text, sid: sid, speed: speed), s) }
+                    cont.resume(returning: s)
+                }
+            }
+        }
+    }
+
+    /// An honest estimate for an export, from this phone's measured Kokoro speed and what's cached.
+    @objc func exportEstimate(_ call: CAPPluginCall) {
+        let start = call.getInt("start") ?? 0
+        let voiceId = call.getString("voiceId") ?? ""
+        let r = Float(call.getDouble("rate") ?? 1)
+        DispatchQueue.main.async {
+            let end = min(call.getInt("end") ?? self.sentences.count, self.sentences.count)
+            guard start < end else { call.resolve(["seconds": 0, "audioSeconds": 0, "cached": 0]); return }
+            let list = Array(self.sentences[start..<end])
+            let isKokoro = voiceId.hasPrefix("kokoro:") || (voiceId.isEmpty && self.kokoroSid != nil)
+            let sid = voiceId.hasPrefix("kokoro:") ? (KokoroVoices.sid(for: String(voiceId.dropFirst(7))) ?? 3) : (self.kokoroSid ?? 3)
+            let speed = max(0.7, min(2.0, r)), reading = self.readingId
+            let rtf = self.kokoro.rtf > 0 ? self.kokoro.rtf : 1.2
+            AudioCache.shared.io.async {
+                var words = 0, uncachedWords = 0, cached = 0
+                for t in list {
+                    let w = t.split(separator: " ").count
+                    words += w
+                    let hit = isKokoro && (AudioCache.shared.has(reading, AudioCache.key(t, sid: sid, speed: speed)) ||
+                        FastStart.split(t).count == 2 && FastStart.split(t).allSatisfy { AudioCache.shared.has(reading, AudioCache.key($0, sid: sid, speed: speed)) })
+                    if hit { cached += 1 } else { uncachedWords += w }
+                }
+                // About 165 words a minute at 1x, plus the pauses between sentences.
+                let audio = { (w: Int) in Double(w) / (165 * Double(isKokoro ? speed : r) / 60) + Double(list.count) * 0.15 }
+                let secs = isKokoro ? audio(uncachedWords) * rtf + Double(list.count) * 0.02 : audio(words) * 0.3
+                call.resolve(["seconds": secs, "audioSeconds": audio(words), "cached": Double(cached) / Double(list.count), "rtf": isKokoro ? rtf : 0])
+            }
         }
     }
 

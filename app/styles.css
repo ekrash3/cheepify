@@ -9,6 +9,7 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Atkinson Hyperlegible",system-ui,sans-serif;overflow-x:clip}
 .wrap{max-width:680px;margin:0 auto;padding:clamp(24px,5vw,56px) max(5vw,18px) 210px}
 .native .wrap{padding-top:calc(16px + env(safe-area-inset-top))}
+.native #reader{margin-top:calc(-16px - env(safe-area-inset-top))}
 h1{font:600 clamp(34px,6vw,48px)/1.05 Literata,Georgia,serif;margin:0 0 8px;text-wrap:balance}
 .brand{display:flex;align-items:center;gap:12px}.brand svg{width:46px;height:46px;flex:none}
 .sub{color:var(--mute);margin:0 0 28px}
@@ -49,7 +50,13 @@ h2{font:600 22px/1.2 Literata,Georgia,serif;margin:36px 0 10px}
 .x.warn{color:light-dark(#b3261e,#ff8a80);font-weight:700}
 .empty{color:var(--mute)}
 .sync{font-size:13px;color:var(--mute);margin:-4px 0 8px}
-.top{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:22px;flex-wrap:wrap}
+.top{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:22px;flex-wrap:wrap;
+  /* Sticky, full-bleed, clear of the notch: back, Notes and text size stay reachable while reading. */
+  position:sticky;top:0;z-index:5;background:var(--bg);margin-left:calc(-1 * max(5vw,18px));margin-right:calc(-1 * max(5vw,18px));
+  padding:calc(8px + env(safe-area-inset-top)) max(5vw,18px) 8px;border-bottom:1px solid var(--line)}
+#reader{transition:transform .15s ease-out}
+@media (max-width:520px){.top{flex-wrap:nowrap;gap:6px}.top .sz{gap:4px}.top .ghost{min-height:38px;padding:0 11px;font-size:15px;white-space:nowrap}}
+.kdebug{font:12px/1.4 ui-monospace,Menlo,monospace;opacity:.75}
 .top .sz{display:flex;gap:6px}
 #doctitle{font:600 clamp(26px,5vw,36px)/1.1 Literata,Georgia,serif;margin:0 0 20px;text-wrap:balance;overflow-wrap:anywhere}
 article{font:400 var(--fs)/1.7 Literata,Georgia,serif}

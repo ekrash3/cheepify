@@ -7,11 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		C4EE5B122F00000100CEE001 /* CheepifyKokoro.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5B112F00000100CEE001 /* CheepifyKokoro.swift */; };
-		C4EE5B142F00000100CEE001 /* kokoro in Resources */ = {isa = PBXBuildFile; fileRef = C4EE5B132F00000100CEE001 /* kokoro */; };
-		C4EE5B172F00000100CEE001 /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; productRef = C4EE5B162F00000100CEE001 /* sherpa-onnx */; };
-		C4EE5B022F00000100CEE001 /* CheepifySpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5B012F00000100CEE001 /* CheepifySpeech.swift */; };
-		C4EE5B052F00000100CEE001 /* SwiftLAME in Frameworks */ = {isa = PBXBuildFile; productRef = C4EE5B042F00000100CEE001 /* SwiftLAME */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
@@ -22,12 +17,19 @@
 		9575E845302683A8004C1ED7 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E844302683A6004C1ED7 /* App.swift */; };
 		9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E846302683BC004C1ED7 /* CapacitorView.swift */; };
 		9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D5004C1ED7 /* SceneDelegate.swift */; };
+		C4EE5B022F00000100CEE001 /* CheepifySpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5B012F00000100CEE001 /* CheepifySpeech.swift */; };
+		C4EE5B052F00000100CEE001 /* SwiftLAME in Frameworks */ = {isa = PBXBuildFile; productRef = C4EE5B042F00000100CEE001 /* SwiftLAME */; };
+		C4EE5B122F00000100CEE001 /* CheepifyKokoro.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5B112F00000100CEE001 /* CheepifyKokoro.swift */; };
+		C4EE5B142F00000100CEE001 /* kokoro in Resources */ = {isa = PBXBuildFile; fileRef = C4EE5B132F00000100CEE001 /* kokoro */; };
+		C4EE5B172F00000100CEE001 /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; productRef = C4EE5B162F00000100CEE001 /* sherpa-onnx */; };
+		C4EE5C022F00000100CEE001 /* CheepifyImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C012F00000100CEE001 /* CheepifyImport.swift */; };
+		C4EE5C042F00000100CEE001 /* InboxShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C032F00000100CEE001 /* InboxShared.swift */; };
+		C4EE5C052F00000100CEE001 /* InboxShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C032F00000100CEE001 /* InboxShared.swift */; };
+		C4EE5C072F00000100CEE001 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C062F00000100CEE001 /* ShareViewController.swift */; };
+		C4EE5C0C2F00000100CEE001 /* CheepifyShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C4EE5C0B2F00000100CEE001 /* CheepifyShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		C4EE5B112F00000100CEE001 /* CheepifyKokoro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifyKokoro.swift; sourceTree = "<group>"; };
-		C4EE5B132F00000100CEE001 /* kokoro */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kokoro; sourceTree = "<group>"; };
-		C4EE5B012F00000100CEE001 /* CheepifySpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifySpeech.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -39,6 +41,16 @@
 		9575E844302683A6004C1ED7 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		9575E846302683BC004C1ED7 /* CapacitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacitorView.swift; sourceTree = "<group>"; };
 		9575E848302683D5004C1ED7 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		C4EE5B012F00000100CEE001 /* CheepifySpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifySpeech.swift; sourceTree = "<group>"; };
+		C4EE5B112F00000100CEE001 /* CheepifyKokoro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifyKokoro.swift; sourceTree = "<group>"; };
+		C4EE5B132F00000100CEE001 /* kokoro */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kokoro; sourceTree = "<group>"; };
+		C4EE5C012F00000100CEE001 /* CheepifyImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifyImport.swift; sourceTree = "<group>"; };
+		C4EE5C0A2F00000100CEE001 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
+		C4EE5C032F00000100CEE001 /* InboxShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxShared.swift; sourceTree = "<group>"; };
+		C4EE5C062F00000100CEE001 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		C4EE5C082F00000100CEE001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		C4EE5C092F00000100CEE001 /* CheepifyShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CheepifyShare.entitlements; sourceTree = "<group>"; };
+		C4EE5C0B2F00000100CEE001 /* CheepifyShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CheepifyShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -52,6 +64,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C4EE5C102F00000100CEE001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -59,6 +78,7 @@
 			isa = PBXGroup;
 			children = (
 				504EC3061FED79650016851F /* App */,
+				C4EE5C0D2F00000100CEE001 /* CheepifyShare */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -67,6 +87,7 @@
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				C4EE5C0B2F00000100CEE001 /* CheepifyShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -78,6 +99,8 @@
 				9575E844302683A6004C1ED7 /* App.swift */,
 				C4EE5B012F00000100CEE001 /* CheepifySpeech.swift */,
 				C4EE5B112F00000100CEE001 /* CheepifyKokoro.swift */,
+				C4EE5C012F00000100CEE001 /* CheepifyImport.swift */,
+				C4EE5C0A2F00000100CEE001 /* App.entitlements */,
 				C4EE5B132F00000100CEE001 /* kokoro */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -91,6 +114,17 @@
 			path = App;
 			sourceTree = "<group>";
 		};
+		C4EE5C0D2F00000100CEE001 /* CheepifyShare */ = {
+			isa = PBXGroup;
+			children = (
+				C4EE5C062F00000100CEE001 /* ShareViewController.swift */,
+				C4EE5C032F00000100CEE001 /* InboxShared.swift */,
+				C4EE5C082F00000100CEE001 /* Info.plist */,
+				C4EE5C092F00000100CEE001 /* CheepifyShare.entitlements */,
+			);
+			path = CheepifyShare;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -101,10 +135,12 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				C4EE5C122F00000100CEE001 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C4EE5C142F00000100CEE001 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -115,6 +151,23 @@
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
+		};
+		C4EE5C0E2F00000100CEE001 /* CheepifyShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C4EE5C152F00000100CEE001 /* Build configuration list for PBXNativeTarget "CheepifyShare" */;
+			buildPhases = (
+				C4EE5C0F2F00000100CEE001 /* Sources */,
+				C4EE5C102F00000100CEE001 /* Frameworks */,
+				C4EE5C112F00000100CEE001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CheepifyShare;
+			productName = CheepifyShare;
+			productReference = C4EE5C0B2F00000100CEE001 /* CheepifyShare.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -151,6 +204,7 @@
 			projectRoot = "";
 			targets = (
 				504EC3031FED79650016851F /* App */,
+				C4EE5C0E2F00000100CEE001 /* CheepifyShare */,
 			);
 		};
 /* End PBXProject section */
@@ -169,6 +223,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C4EE5C112F00000100CEE001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -182,6 +243,17 @@
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 				C4EE5B022F00000100CEE001 /* CheepifySpeech.swift in Sources */,
 				C4EE5B122F00000100CEE001 /* CheepifyKokoro.swift in Sources */,
+				C4EE5C022F00000100CEE001 /* CheepifyImport.swift in Sources */,
+				C4EE5C042F00000100CEE001 /* InboxShared.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C4EE5C0F2F00000100CEE001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C4EE5C072F00000100CEE001 /* ShareViewController.swift in Sources */,
+				C4EE5C052F00000100CEE001 /* InboxShared.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -197,6 +269,38 @@
 			sourceTree = "<group>";
 		};
 /* End PBXVariantGroup section */
+
+/* Begin PBXContainerItemProxy section */
+		C4EE5C132F00000100CEE001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C4EE5C0E2F00000100CEE001;
+			remoteInfo = CheepifyShare;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C4EE5C122F00000100CEE001 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				C4EE5C0C2F00000100CEE001 /* CheepifyShare.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C4EE5C142F00000100CEE001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C4EE5C0E2F00000100CEE001 /* CheepifyShare */;
+			targetProxy = C4EE5C132F00000100CEE001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		504EC3141FED79650016851F /* Debug */ = {
@@ -311,8 +415,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -333,8 +439,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -345,6 +453,58 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.ekrash.cheepify;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		C4EE5C162F00000100CEE001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = CheepifyShare/CheepifyShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = CheepifyShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ekrash.cheepify.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C4EE5C172F00000100CEE001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = CheepifyShare/CheepifyShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				INFOPLIST_FILE = CheepifyShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ekrash.cheepify.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -367,6 +527,15 @@
 			buildConfigurations = (
 				504EC3171FED79650016851F /* Debug */,
 				504EC3181FED79650016851F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C4EE5C152F00000100CEE001 /* Build configuration list for PBXNativeTarget "CheepifyShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C4EE5C162F00000100CEE001 /* Debug */,
+				C4EE5C172F00000100CEE001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

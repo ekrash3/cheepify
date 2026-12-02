@@ -103,7 +103,7 @@ $('lib').addEventListener('click', async e => {
   if (x) {
     const id = x.dataset.del;
     if (pendingDel !== id) { pendingDel = id; renderLib(); return; }
-    pendingDel = null; await store.removeReading(id);
+    pendingDel = null; await store.removeReading(id); if (nat) nat.plugin.forgetReading({ id });
   }
 });
 $('lib').addEventListener('change', e => { const s = e.target.closest('[data-mv]'); if (s) store.patchReading(s.dataset.mv, { folder: s.value }); });
@@ -201,6 +201,7 @@ function icon() { $('ppath').setAttribute('d', playing ? 'M6 5h4v14H6zM14 5h4v14
 function play() {
   if (!nat && !isKokoro() && !synth) { pnote('This browser has no built-in voices. Try Chrome, Safari or Edge.'); return; }
   playing = true; icon(); grabLock();
+  if (nat && nat.isKokoro && natKokoro && natKokoro.status === 'loading') pnote('Preparing the Kokoro voice… The first launch measures this phone, which takes a few seconds.');
   engine().setRate(effRate());
   engine().start(S, cur);
 }
@@ -269,8 +270,9 @@ $('expbtn').onclick = () => {
     // Same speed as playback, to the nearest option.
     const opts = [...$('exspeed').options].map(o => +o.value);
     $('exspeed').value = String(opts.reduce((a, b) => Math.abs(b - effRate()) < Math.abs(a - effRate()) ? b : a));
-    $('exdesc').textContent = 'Renders the reading on this iPhone and saves an MP3 to Files, On My iPhone, Cheepify. Kokoro voices top out at 2×. Keep Cheepify open until it finishes.';
+    $('exdesc').textContent = 'Renders the reading on this iPhone and saves an MP3 to Files, On My iPhone, Cheepify. Keep Cheepify open with the screen on until it finishes; anything already played is reused. Long readings export much faster in the web app on a laptop.';
     $('exstatus').textContent = '';
+    estimateExport();
   } else {
     $('exvoice').value = prefs.voice.startsWith('k:') ? prefs.voice.slice(2) : 'af_heart';
     $('exstatus').textContent = prefs.kokoro ? '' : 'The first export downloads the Kokoro model (about 90 MB) once.';
@@ -279,6 +281,20 @@ $('expbtn').onclick = () => {
   $('expsheet').hidden = false;
 };
 $('excancel').onclick = () => { if (exporting) { exporting.cancel = true; nat && nat.plugin.cancelExport(); } else $('expsheet').hidden = true; };
+// An honest estimate from this phone's measured Kokoro speed and what's already cached.
+const fmtMin = s => s < 90 ? 'under 2 minutes' : `about ${Math.round(s / 60)} minutes`;
+async function estimateExport() {
+  if (!nat || exporting || !doc) return;
+  const { a, b } = exportRange();
+  const voice = allVoices.find(v => 'd:' + vkey(v) === $('exvoice').value);
+  try {
+    const e = await nat.plugin.exportEstimate({ start: a, end: b, voiceId: voice ? voice.id : '', rate: +$('exspeed').value });
+    if (exporting) return;
+    const pc = Math.round(100 * e.cached);
+    $('exstatus').textContent = `Audio length ${fmtMin(e.audioSeconds)}. Rendering on this iPhone takes ${fmtMin(e.seconds)}` + (pc ? ` (${pc}% already rendered).` : '.');
+  } catch {}
+}
+['exrange', 'exvoice', 'exspeed'].forEach(id => $(id).addEventListener('change', estimateExport));
 const exportRange = () => {
   const range = $('exrange').value;
   let a = 0, b = S.length;
@@ -292,17 +308,23 @@ async function nativeExport(job) {
   const voice = allVoices.find(v => 'd:' + vkey(v) === $('exvoice').value);
   $('exbar').hidden = false; $('exstatus').textContent = 'Rendering…';
   const t0 = Date.now();
+  let bgWarned = false;
   const sub = await nat.plugin.addListener('exportProgress', ({ done, total }) => {
-    const mins = Math.ceil((Date.now() - t0) / done * (total - done) / 60000);
+    // Time left from the pace so far (cached sentences go fast, so this settles after a few).
+    const left = (Date.now() - t0) / done * (total - done) / 1000;
     $('exbar').firstElementChild.style.width = (100 * done / total) + '%';
-    $('exstatus').textContent = `Rendering sentence ${done} of ${total}${done > 3 ? ` · about ${mins} min left` : ''}`;
+    $('exstatus').textContent = `Rendering sentence ${done} of ${total}${done > 5 ? ` · ${fmtMin(left)} left` : ''}` + (bgWarned ? '. It paused while Cheepify was in the background.' : '');
+  });
+  const bg = await nat.plugin.addListener('exportBackground', () => {
+    bgWarned = true;
+    $('exstatus').textContent = 'Cheepify went to the background, so the export is paused. Come back and keep the screen on to finish it.';
   });
   try {
     await nat.plugin.exportAudio({ start: a, end: b, voiceId: voice ? voice.id : '', rate: +$('exspeed').value, title: safeName(doc.title) + part });
     $('exstatus').textContent = 'Done. The MP3 is in Files, On My iPhone, Cheepify.';
   } catch (e) {
     throw new Error(job.cancel || /cancel/i.test(e.message) ? 'cancelled' : e.message);
-  } finally { sub.remove(); }
+  } finally { sub.remove(); bg.remove(); }
 }
 $('exgo').onclick = async () => {
   if (exporting) return;
@@ -417,6 +439,27 @@ if (nat) {
   // A voice downloaded in Settings shows up without restarting.
   nat.plugin.addListener('voicesChanged', loadNativeVoices);
   nat.plugin.addListener('kokoroSlow', () => pnote('Kokoro is generating slower than it plays on this iPhone. A device voice will play more smoothly.'));
+  nat.plugin.addListener('kokoroStatus', d => {
+    natKokoro = d;
+    if (d.status === 'failed') loadNativeVoices(); else if (d.status === 'ready' && /Preparing the Kokoro/.test($('pnote').textContent)) pnote(IDLE_NOTE);
+    showKdebug();
+  });
+  nat.plugin.addListener('kokoroStats', d => { kstats = d; showKdebug(); });
+}
+// Hidden debug line (Voices, "Show Kokoro speed"): is the phone keeping up?
+let kstats = null;
+function showKdebug() {
+  const el = $('kdebug');
+  el.hidden = !(nat && prefs.kdebug);
+  if (el.hidden) return;
+  const k = natKokoro || {};
+  if (!kstats) { el.textContent = `Kokoro ${k.status || '…'}${k.threads ? ` · ${k.threads} threads` : ''}`; return; }
+  const keep = kstats.rtf && kstats.rtf < 1 ? 'keeping up' : 'falling behind';
+  el.textContent = `Kokoro RTF ${kstats.rtf.toFixed(2)} (last ${kstats.lastRtf.toFixed(2)}) · ${kstats.threads} threads · ${Math.round(kstats.buffered)} s ahead · ${kstats.waiting ? 'waiting for audio' : keep}`;
+}
+if ($('kdebugck')) {
+  $('kdebugck').checked = !!prefs.kdebug;
+  $('kdebugck').onchange = () => { prefs.kdebug = $('kdebugck').checked; savePrefs(); showKdebug(); };
 }
 else if (synth) { synth.onvoiceschanged = buildVoices; setTimeout(buildVoices, 600); }
 $('voice').onchange = e => {
@@ -560,7 +603,7 @@ $('ndl').onclick = () => download(safeName(doc.title) + ' - notes.md', notesMd()
 function setFs(d) { prefs.fs = Math.max(15, Math.min(30, prefs.fs + d)); document.documentElement.style.setProperty('--fs', prefs.fs + 'px'); savePrefs(); }
 $('smaller').onclick = () => setFs(-2);
 $('bigger').onclick = () => setFs(2);
-$('back').onclick = () => { stopAll(); doc = null; $('reader').hidden = true; $('player').hidden = true; $('home').hidden = false; refresh(); window.scrollTo(0, 0); };
+$('back').onclick = () => { stopAll(); if (nat && doc) nat.plugin.closeReading({ id: doc.id }); doc = null; $('reader').hidden = true; $('player').hidden = true; $('home').hidden = false; refresh(); window.scrollTo(0, 0); };
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('sleepsheet').hidden) { $('sleepsheet').hidden = true; return; }
   if (e.key === 'Escape' && !$('expsheet').hidden && !exporting) { $('expsheet').hidden = true; return; }
@@ -666,13 +709,81 @@ async function resync() {
   if (doc && st.loaded && st.id === doc.id) {
     cur = Math.min(st.index, S.length - 1); playing = !!st.playing; icon(); mark(true); flushPos();
     if (sleep && st.sleepUntil == null && st.sleepStopAt == null) clearSleep();
-  } else if (!st.loaded && st.id) {
-    // The app was closed while reading in the background: keep the place the native player reached.
+  } else if (!st.loaded && st.id && !doc) {
+    // iOS closed the app: keep the place the native player reached, and reopen that reading.
     const r = (await store.listReadings()).find(d => d.id === st.id);
-    if (r && (st.t || 0) > (r.updated || 0) && st.index !== r.pos) await store.patchReading(st.id, { pos: st.index, updated: Date.now() });
+    if (!r) return;
+    if ((st.t || 0) > (r.updated || 0) && st.index !== r.pos) await store.patchReading(st.id, { pos: st.index, updated: Date.now() });
+    if (st.open) { await refresh(); await openDoc(st.id); }
   }
 }
+
+// ---------- iPhone app: shared to Cheepify, or "Open in Cheepify" ----------
+let importing = false;
+async function importInbox() {
+  if (!nat || importing) return 0;
+  importing = true;
+  let n = 0;
+  try {
+    const { items } = await nat.plugin.takeInbox();
+    // Oldest first, so the newest one is what's open at the end.
+    for (const it of items || []) {
+      try {
+        if (it.kind === 'file' && it.path) await importNativeFile(it.path, it.name);
+        else if (it.kind === 'url' && it.url) await importUrl(it.url, it.title);
+        else if (it.text) await addReading(it.title || '', finishParas(textToParas(it.text), cleanup()), 'share');
+        n++;
+      } catch (e) { setStatus(e.message || 'Could not add that.', true); }
+    }
+  } catch (e) { setStatus('Could not read shared items: ' + (e.message || e), true); }
+  importing = false;
+  return n;
+}
+async function importNativeFile(path, name) {
+  const res = await fetch(Capacitor.convertFileSrc(path));
+  if (!res.ok) throw new Error(`Could not open ${name}.`);
+  const file = new File([await res.blob()], name || 'document');
+  const r = await readFile(file, cleanup(), setStatus);
+  await addReading(r.title, r.paras, 'file');
+}
+async function importUrl(url, title) {
+  setStatus('Getting the page…');
+  const page = await nat.plugin.fetchPage({ url });
+  if (page.path) return importNativeFile(page.path, page.name);
+  await loadScript('Readability.js');
+  const d = new DOMParser().parseFromString(page.html, 'text/html');
+  const base = d.createElement('base'); base.href = page.url || url; d.head && d.head.prepend(base);
+  let art = null;
+  try { art = new Readability(d.cloneNode(true)).parse(); } catch {}
+  const ps = art && art.content ? htmlParas(art.content) : htmlParas(d);
+  await addReading((art && art.title) || title || d.title || '', finishParas(ps, cleanup()), 'link', page.url || url);
+}
 if (nat) {
-  resync();
-  natp.app.addListener('appStateChange', ({ isActive }) => { if (isActive) resync(); else flushPos(); });
+  // Launch: shared items win (the newest opens); otherwise reopen where you were.
+  importInbox().then(n => { if (!n) resync(); });
+  natp.app.addListener('appStateChange', ({ isActive }) => { if (isActive) importInbox().then(n => { if (!n) resync(); }); else flushPos(); });
+  nat.plugin.addListener('inbox', () => importInbox());
+}
+
+// ---------- reader: swipe from the left edge to go back ----------
+{
+  let sw = null;
+  const R = $('reader');
+  R.addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    sw = t.clientX < 24 && e.touches.length === 1 ? { x: t.clientX, y: t.clientY, dx: 0 } : null;
+  }, { passive: true });
+  R.addEventListener('touchmove', e => {
+    if (!sw) return;
+    const t = e.touches[0];
+    sw.dx = t.clientX - sw.x;
+    if (Math.abs(t.clientY - sw.y) > 60) { sw = null; R.style.transform = ''; return; }
+    if (sw.dx > 0) R.style.transform = `translateX(${Math.min(sw.dx, innerWidth) * 0.6}px)`;
+  }, { passive: true });
+  R.addEventListener('touchend', () => {
+    if (!sw) return;
+    const go = sw.dx > 80;
+    sw = null; R.style.transform = '';
+    if (go) $('back').click();
+  });
 }
