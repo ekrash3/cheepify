@@ -19,7 +19,7 @@ export function clean(t, o) {
 export function finishParas(ps, o) {
   const out = [];
   for (const p of ps) {
-    if (p === CHAPTER) { out.push(p); continue; }
+    if (p === CHAPTER || isHead(p)) { out.push(p); continue; }
     if (o.refs && /^(references|bibliography|works cited|literature cited)\.?$/i.test(p.trim()) && out.length > 3) break;
     const c = clean(p, o);
     if (c && /[\p{L}\p{N}]/u.test(c)) out.push(c);
@@ -57,30 +57,56 @@ export function textToParas(raw) {
   return ps.map(p => p.replace(/-\n(?=[a-z])/g, '').replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
 }
 
-export function htmlParas(d) {
+// Paragraphs from HTML. h1 to h3 also get a heading marker (for the outline) unless
+// `heads` is false. `anchors` (element ids) maps each id to the paragraph index it starts at,
+// returned as the array's `anchors` property (used for EPUB tables of contents).
+export function htmlParas(d, { heads = true, anchors = null } = {}) {
   if (typeof d === 'string') d = new DOMParser().parseFromString(d, 'text/html');
   d.querySelectorAll('script,style,nav,footer,aside,noscript,figure figcaption,form,button').forEach(e => e.remove());
-  const ps = [...d.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre')]
-    .filter(e => !e.querySelector('p,li'))
-    .map(e => e.textContent.replace(/\s+/g, ' ').trim())
-    .filter(Boolean);
-  return ps.length ? ps : textToParas(d.body ? d.body.textContent : '');
+  const els = [...d.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre')].filter(e => !e.querySelector('p,li'));
+  const out = [], at = [];
+  for (const e of els) {
+    const t = e.textContent.replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    at.push([e, out.length]);
+    if (heads && /^H[1-3]$/.test(e.tagName) && t.length <= 160) out.push(head(t, +e.tagName[1]));
+    out.push(t);
+  }
+  const ps = out.length ? out : textToParas(d.body ? d.body.textContent : '');
+  if (anchors && anchors.size) {
+    ps.anchors = new Map();
+    for (const id of anchors) {
+      const el = d.getElementById(id);
+      if (!el) continue;
+      // The first paragraph at or after the element.
+      const hit = at.find(([e]) => e === el || el.contains(e) || (el.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING));
+      ps.anchors.set(id, hit ? hit[1] : out.length);
+    }
+  }
+  return ps;
 }
+
+// A heading marker: an entry for the outline, placed just before the paragraph it names.
+export const head = (title, level = 1) => ({ head: String(title).replace(/\s+/g, ' ').trim().slice(0, 160), level });
+export const isHead = p => !!p && typeof p === 'object' && 'head' in p;
 
 // Importers put this paragraph where a new chapter starts (e.g. each EPUB section).
 export const CHAPTER = '\u27e6chapter\u27e7';
 
-// Turn cleaned paragraphs into the stored shape: an array of sentence arrays,
-// plus the sentence index where each chapter starts.
+// Turn cleaned paragraphs into the stored shape: an array of sentence arrays, the sentence
+// index where each chapter starts, and the outline: [{ title, level, sentence }].
 export function toReading(title, paras) {
-  const p = [], chapters = [];
-  let n = 0, pendingChapter = false;
+  const p = [], chapters = [], marks = [];
+  let n = 0, pendingChapter = false, pendingHeads = [];
   for (const para of paras) {
     if (para === CHAPTER) { pendingChapter = true; continue; }
+    if (isHead(para)) { if (para.head) pendingHeads.push(para); continue; }
     const s = sentences(para);
     if (!s.length) continue;
     if (pendingChapter && n > 0) chapters.push(n);
     pendingChapter = false;
+    for (const h of pendingHeads) marks.push({ title: h.head, level: h.level || 1, sentence: n });
+    pendingHeads = [];
     p.push(s);
     n += s.length;
   }
@@ -89,6 +115,7 @@ export function toReading(title, paras) {
     title: (title || (flat[0] || 'Untitled').slice(0, 70)).slice(0, 140),
     paras: p,
     chapters,
+    outline: marks.length ? tidyOutline(marks) : inferOutline(p, chapters),
     n: flat.length,
     words: flat.join(' ').split(/\s+/).filter(Boolean).length,
   };
@@ -98,15 +125,67 @@ export function toReading(title, paras) {
 export const isHeading = p => p.length === 1 && p[0].length <= 90 && p[0].split(/\s+/).length <= 14 && !/[.!?,;:]["\u201d')\]]?$/.test(p[0]);
 const CHAPTER_WORD = /^(chapter|part|book|lecture|unit|module)\b|^[IVXLC]+\.?\s+\S|^\d{1,2}[.)]?\s+[A-Z]/i;
 
-// Sentence indices where sections and chapters start, for the sleep timer and export.
-export function structure(paras, chapters = []) {
-  const heads = [], chapHeads = [];
+const NUMBERED_CHAPTER = /^(chapter|part|book)\s+([0-9]+|[ivxlc]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/i;
+
+// Levels as 1, 2, 3 (the shallowest used becomes 1), in reading order, one entry per title and place.
+export function tidyOutline(list) {
+  const levels = [...new Set(list.map(x => x.level || 1))].sort((a, b) => a - b);
+  const seen = new Set(), out = [];
+  for (const x of [...list].sort((a, b) => a.sentence - b.sentence)) {
+    const k = x.sentence + '|' + x.title.toLowerCase();
+    if (!x.title || seen.has(k)) continue;
+    seen.add(k);
+    out.push({ title: x.title, level: Math.min(3, levels.indexOf(x.level || 1) + 1), sentence: x.sentence });
+  }
+  return out;
+}
+
+// An outline from the text alone (plain text, pasted text, and readings saved before outlines):
+// short unpunctuated lines read as headings, "Chapter 3" style lines as chapters, and
+// importer chapter breaks (EPUB sections) as chapters.
+export function inferOutline(paras, chapters = []) {
+  const cands = [];
   let i = 0;
   for (const p of paras) {
-    if (i > 0 && isHeading(p)) { heads.push(i); if (CHAPTER_WORD.test(p[0])) chapHeads.push(i); }
+    const t = p[0] || '';
+    const chap = p.length === 1 && t.split(/\s+/).length <= 14 && (NUMBERED_CHAPTER.test(t) || (isHeading(p) && CHAPTER_WORD.test(t)));
+    if (chap || isHeading(p)) cands.push({ title: t.replace(/[.:]$/, ''), chap, sentence: i });
     i += p.length;
   }
-  const ch = chapters.length ? chapters : chapHeads.length ? chapHeads : heads;
-  const sections = [...new Set([...heads, ...ch])].sort((a, b) => a - b);
-  return { sections, chapters: ch };
+  // Lots of "headings" means lists or verse, not structure: keep only the chapter lines.
+  const total = i;
+  let heads = cands.length > Math.max(8, total / 6) ? cands.filter(c => c.chap) : cands;
+  const hasChap = heads.some(c => c.chap) || chapters.length;
+  const out = heads.map(c => ({ title: c.title, level: c.chap || !hasChap ? 1 : 2, sentence: c.sentence }));
+  // Chapter breaks without a heading line of their own.
+  const starts = chapters.length ? [0, ...chapters] : [];
+  starts.forEach((s, k) => {
+    if (out.some(o => o.sentence === s)) { out.filter(o => o.sentence === s).forEach(o => o.level = 1); return; }
+    let j = 0, first = null;
+    for (const p of paras) { if (j === s) { first = p; break; } j += p.length; }
+    const t = first && first[0] && first[0].length <= 80 ? first[0].replace(/[.:]$/, '') : `Section ${k + 1}`;
+    out.push({ title: t, level: 1, sentence: s });
+  });
+  return tidyOutline(out);
+}
+
+// Sentence indices where sections and chapters start, for the sleep timer and export.
+// Chapters are the top level of the outline; sections are every entry.
+export function structure(outline = []) {
+  const top = Math.min(...outline.map(o => o.level), 9);
+  const chapters = [...new Set(outline.filter(o => o.level === top).map(o => o.sentence))];
+  const sections = [...new Set(outline.map(o => o.sentence))];
+  return { sections, chapters };
+}
+
+// The outline entries in force at sentence i: the chapter (top level) and the deepest entry.
+export function outlineAt(outline, i) {
+  let chapter = null, current = null;
+  const top = Math.min(...outline.map(o => o.level), 9);
+  for (const o of outline) {
+    if (o.sentence > i) break;
+    current = o;
+    if (o.level === top) chapter = o;
+  }
+  return { chapter, current };
 }

@@ -65,23 +65,28 @@ final class KokoroEngine {
             let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
             let key = "\(Self.threadsKey).\(build)"
             let saved = UserDefaults.standard.integer(forKey: key)
-            var best: (tts: SherpaOnnxOfflineTtsWrapper, threads: Int, rtf: Double)?
-            let candidates = saved > 0 ? [saved] : [2, 3, 4]
-            for n in candidates {
-                guard let t = Self.make(dir, threads: n) else { continue }
-                _ = t.generate(text: "Hello.", sid: 3, speed: 1)  // warm-up
-                if candidates.count == 1 { best = (t, n, 0); break }
-                let t0 = CFAbsoluteTimeGetCurrent()
-                let a = t.generate(text: "The quick brown fox jumps over the lazy dog, and then it rests a while.", sid: 3, speed: 1)
-                let r = (CFAbsoluteTimeGetCurrent() - t0) / max(0.1, Double(a.n) / Self.sampleRate)
-                CAPLogShim.log(String(format: "Kokoro benchmark: %d threads, RTF %.2f", n, r))
-                if best == nil || r < best!.rtf { best = (t, n, r) }  // the slower instance is released here
+            var best: (threads: Int, rtf: Double)?
+            if saved == 0 {
+                // One model in memory at a time: each is measured, then released.
+                for n in [2, 3, 4] {
+                    autoreleasepool {
+                        guard let t = Self.make(dir, threads: n) else { return }
+                        _ = t.generate(text: "Hello.", sid: 3, speed: 1)  // warm-up
+                        let t0 = CFAbsoluteTimeGetCurrent()
+                        let a = t.generate(text: "The quick brown fox jumps over the lazy dog, and then it rests a while.", sid: 3, speed: 1)
+                        let r = (CFAbsoluteTimeGetCurrent() - t0) / max(0.1, Double(a.n) / Self.sampleRate)
+                        CAPLogShim.log(String(format: "Kokoro benchmark: %d threads, RTF %.2f", n, r))
+                        if best == nil || r < best!.rtf { best = (n, r) }
+                    }
+                }
             }
-            guard let b = best else { self.finish(nil, error: "the model failed to load"); return }
-            UserDefaults.standard.set(b.threads, forKey: key)
-            self.threads = b.threads
-            self.finish(b.tts, error: "")
-            CAPLogShim.log("Kokoro ready with \(b.threads) threads")
+            let n = saved > 0 ? saved : (best?.threads ?? 0)
+            guard n > 0, let t = Self.make(dir, threads: n) else { self.finish(nil, error: "the model failed to load"); return }
+            _ = t.generate(text: "Hello.", sid: 3, speed: 1)  // warm-up
+            UserDefaults.standard.set(n, forKey: key)
+            self.threads = n
+            self.finish(t, error: "")
+            CAPLogShim.log("Kokoro ready with \(n) threads")
         }
     }
 
@@ -106,8 +111,22 @@ final class KokoroEngine {
         }
     }
 
+    /// Frees the model (about 400 MB) while nothing needs it; the next `generate` loads it again.
+    /// Call on `queue`.
+    func unload() {
+        guard tts != nil, threads > 0 else { return }
+        tts = nil
+        unloaded = true
+        CAPLogShim.log("Kokoro model released to save memory")
+    }
+    private var unloaded = false
+
     /// Call on `queue`. Returns 24 kHz mono float samples.
     func generate(_ text: String, sid: Int, speed: Float) -> [Float] {
+        if tts == nil && unloaded, let dir = modelDir {
+            tts = Self.make(dir, threads: threads)
+            unloaded = tts == nil
+        }
         guard let tts = tts else { return [] }
         let t0 = CFAbsoluteTimeGetCurrent()
         let samples = tts.generate(text: text, sid: sid, speed: max(0.7, min(2.0, speed))).samples
@@ -205,6 +224,46 @@ final class AudioCache {
     }
 }
 
+/// How a sentence is generated. Long sentences go in pieces of at most about 150 characters,
+/// split at a comma or clause break where possible: Kokoro's working memory grows with the
+/// length of what it generates (on the Mac, about 410 MB for short text and 775 MB for 345
+/// characters), and ONNX Runtime keeps that peak. `fast` also makes the first piece short.
+enum Pieces {
+    static let maxChars = 150
+    /// Silence between the pieces of one sentence, in seconds.
+    static let gap = 0.05
+
+    static func of(_ s: String, fast: Bool) -> [String] {
+        (fast ? FastStart.split(s) : [s]).flatMap(cap)
+    }
+
+    static func cap(_ s: String) -> [String] {
+        guard s.count > maxChars else { return [s] }
+        var out: [String] = []
+        var cur: [Substring] = []
+        var len = 0
+        var clause = -1  // index in `cur` of the last word that ends a clause
+        for w in s.split(separator: " ", omittingEmptySubsequences: true) {
+            if len > 0 && len + 1 + w.count > maxChars {
+                let cut = clause >= 0 && cur[...clause].joined(separator: " ").count >= 40 ? clause : cur.count - 1
+                out.append(cur[...cut].joined(separator: " "))
+                cur = Array(cur[(cut + 1)...])
+                len = cur.isEmpty ? 0 : cur.joined(separator: " ").count
+                clause = -1
+            }
+            cur.append(w)
+            len += (len > 0 ? 1 : 0) + w.count
+            if w.hasSuffix(",") || w.hasSuffix(";") || w.hasSuffix(":") || w.hasSuffix("—") { clause = cur.count - 1 }
+        }
+        if !cur.isEmpty {
+            let rest = cur.joined(separator: " ")
+            // A tiny tail sounds odd on its own; keep it with the piece before.
+            if rest.count < 20, let last = out.popLast() { out.append(last + " " + rest) } else { out.append(rest) }
+        }
+        return out
+    }
+}
+
 /// Splits a sentence for a fast start: the first piece ends at a comma or clause break,
 /// or after about 8 words, so the first audio is ready in a second or two.
 enum FastStart {
@@ -295,10 +354,10 @@ final class KokoroPlayer {
         active = true
         startSentence = i
         nextSentence = i
-        let whole = AudioCache.key(sentences[i], sid: sid, speed: speedKey)
-        let parts = cache.has(readingId, whole) ? [sentences[i]] : FastStart.split(sentences[i])
+        let whole = Pieces.of(sentences[i], fast: false)
+        let parts = whole.allSatisfy({ cache.has(readingId, AudioCache.key($0, sid: sid, speed: speedKey)) }) ? whole : Pieces.of(sentences[i], fast: true)
         for (k, t) in parts.enumerated() {
-            plan.append(Unit(sentence: i, text: t, first: k == 0, last: k == parts.count - 1, lead: k == 0 ? 0 : 0.05))
+            plan.append(Unit(sentence: i, text: t, first: k == 0, last: k == parts.count - 1, lead: k == 0 ? 0 : Pieces.gap))
         }
         nextSentence = i + 1
         startEngine()
@@ -348,8 +407,11 @@ final class KokoroPlayer {
             guard nextSentence < sentences.count else { return }
             let j = nextSentence
             nextSentence += 1
-            plan.append(Unit(sentence: j, text: sentences[j], first: true, last: true,
-                             lead: paraEnds.contains(j - 1) ? 0.45 : 0.12))
+            let parts = Pieces.of(sentences[j], fast: false)
+            for (k, t) in parts.enumerated() {
+                plan.append(Unit(sentence: j, text: t, first: k == 0, last: k == parts.count - 1,
+                                 lead: k > 0 ? Pieces.gap : paraEnds.contains(j - 1) ? 0.45 : 0.12))
+            }
         }
         let u = plan.removeFirst()
         busy = true
@@ -434,15 +496,25 @@ final class KokoroPlayer {
         onStats?(bufferedAhead, waiting)
     }
 
-    /// Audio for one whole sentence from the cache (whole, or the two fast-start pieces), if present.
-    /// Call off the main thread.
+    /// Audio for one whole sentence from the cache (its usual pieces, or its fast-start pieces),
+    /// if all of it is there. Call off the main thread.
     func cachedSentence(_ text: String, sid: Int, speed: Float) -> [Float]? {
-        if let whole = cache.read(readingId, AudioCache.key(text, sid: sid, speed: speed)) { return whole }
-        let parts = FastStart.split(text)
-        guard parts.count == 2,
-              let a = cache.read(readingId, AudioCache.key(parts[0], sid: sid, speed: speed)),
-              let b = cache.read(readingId, AudioCache.key(parts[1], sid: sid, speed: speed)) else { return nil }
-        return a + [Float](repeating: 0, count: Int(0.05 * KokoroEngine.sampleRate)) + b
+        for fast in [false, true] {
+            var out: [Float] = []
+            var ok = true
+            for (k, p) in Pieces.of(text, fast: fast).enumerated() {
+                guard let a = cache.read(readingId, AudioCache.key(p, sid: sid, speed: speed)) else { ok = false; break }
+                if k > 0 { out += [Float](repeating: 0, count: Int(Pieces.gap * KokoroEngine.sampleRate)) }
+                out += a
+            }
+            if ok { return out }
+        }
+        return nil
+    }
+
+    /// Whether `cachedSentence` would find it. Call off the main thread.
+    static func isCached(_ text: String, reading: String, sid: Int, speed: Float) -> Bool {
+        [false, true].contains { fast in Pieces.of(text, fast: fast).allSatisfy { AudioCache.shared.has(reading, AudioCache.key($0, sid: sid, speed: speed)) } }
     }
 }
 

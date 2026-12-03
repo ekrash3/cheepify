@@ -1,4 +1,4 @@
-import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure } from './text.js';
+import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure, inferOutline, outlineAt } from './text.js';
 import { readFile, loadScript } from './importers.js';
 import * as store from './store.js';
 import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, KOKORO_VOICES, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
@@ -103,7 +103,7 @@ $('lib').addEventListener('click', async e => {
   if (x) {
     const id = x.dataset.del;
     if (pendingDel !== id) { pendingDel = id; renderLib(); return; }
-    pendingDel = null; await store.removeReading(id); if (nat) nat.plugin.forgetReading({ id });
+    pendingDel = null; if (doc && doc.id === id) closeDoc(); await store.removeReading(id); if (nat) nat.plugin.forgetReading({ id });
   }
 });
 $('lib').addEventListener('change', e => { const s = e.target.closest('[data-mv]'); if (s) store.patchReading(s.dataset.mv, { folder: s.value }); });
@@ -111,18 +111,25 @@ $('lib').addEventListener('change', e => { const s = e.target.closest('[data-mv]
 async function addReading(title, paras, source, url) {
   if (!paras.length) { setStatus('No readable text found.', true); return; }
   const r = toReading(title, paras);
-  const meta = { id: store.newId(), title: r.title, folder: $('addto').value, n: r.n, words: r.words, chapters: r.chapters, pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '' };
+  const meta = { id: store.newId(), title: r.title, folder: $('addto').value, n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '' };
   try { await store.addReading(meta, r.paras); } catch (e) { setStatus('Could not save: ' + e.message, true); return; }
   setStatus('');
   openDoc(meta.id, r.paras, meta);
 }
 
 // ---------- reader ----------
+// `doc` is the loaded reading. It stays loaded (and can keep playing) on the library screen,
+// where the mini player shows it; `readerOn` says whether the reader screen is showing.
 let doc = null, S = [], spans = [], cum = [], cur = 0, playing = false, struct = { sections: [], chapters: [] }, paraEnd = new Set();
-async function openDoc(id, paras, meta) {
-  meta = meta || lib.find(d => d.id === id);
+let outline = [], readerOn = false;
+// opts.attach: the native player already has this reading (the page reloaded): follow it, don't reload it.
+// opts.show: false opens it on the library screen with the mini player.
+async function openDoc(id, paras, meta, opts = {}) {
+  meta = meta || lib.find(d => d.id === id) || (await store.listReadings()).find(d => d.id === id);
   if (!meta) return;
-  stopAll();
+  const show = opts.show !== false;
+  if (doc && doc.id === id && !opts.attach) { if (show) showReader(); return; }
+  if (!opts.attach) stopAll();
   paras = paras || await store.getText(id);
   doc = { ...meta };
   S = paras.flat();
@@ -131,25 +138,86 @@ async function openDoc(id, paras, meta) {
   $('art').innerHTML = paras.map(p => '<p>' + p.map(s => `<span data-i="${k++}">${esc(s)} </span>`).join('') + '</p>').join('');
   spans = [...$('art').querySelectorAll('span')];
   cum = []; let w = 0; for (const s of S) { cum.push(w); w += s.split(/\s+/).length; } cum.push(w);
-  struct = structure(paras, meta.chapters || []);
+  // Chapters and sections. Readings saved before outlines get one from their text, saved once.
+  outline = meta.outline || inferOutline(paras, meta.chapters || []);
+  if (!meta.outline) { doc.outline = outline; store.patchReading(id, { outline }, true).catch(() => {}); const l = lib.find(d => d.id === id); if (l) l.outline = outline; }
+  struct = structure(outline);
   paraEnd = new Set(); { let e = -1; for (const p of paras) { e += p.length; paraEnd.add(e); } }
-  clearSleep();
+  if (!opts.attach) clearSleep();
   $('doctitle').textContent = doc.title;
   $('seek').max = Math.max(0, S.length - 1);
-  $('home').hidden = true; $('reader').hidden = false; $('player').hidden = false;
-  cur = Math.min(doc.pos || 0, S.length - 1);
-  if (nat) nat.load(S, { start: cur, title: doc.title, id: doc.id, paraEnds: [...paraEnd] });
-  window.scrollTo(0, 0); mark(true); setTimeout(() => mark(true), 80);
+  $('tocbtn').hidden = !outline.length;
+  $('ticks').innerHTML = S.length > 1 ? struct.chapters.filter(c => c > 0).map(c => `<i style="left:${(100 * c / (S.length - 1)).toFixed(2)}%"></i>`).join('') : '';
+  shownChap = undefined;
+  if (opts.attach) {
+    const st = opts.attach;
+    cur = Math.max(0, Math.min(st.index, S.length - 1)); playing = !!st.playing; icon();
+    if (st.sleepUntil) setSleep({ until: st.sleepUntil }, true);
+    else if (st.sleepStopAt != null) setSleep({ at: st.sleepAt || 'mark', stopAt: st.sleepStopAt }, true);
+    mark(); flushPos();
+  } else {
+    cur = Math.min(doc.pos || 0, S.length - 1);
+    if (nat) nat.load(S, { start: cur, title: doc.title, id: doc.id, paraEnds: [...paraEnd], open: show });
+  }
+  if (show) showReader(); else showLibrary(true);
   showRate(); loadNotes();
 }
+function showReader() {
+  readerOn = true;
+  $('home').hidden = true; $('reader').hidden = false; $('player').hidden = false; $('mini').hidden = true;
+  if (nat && doc) nat.plugin.setOpen({ open: true }).catch(() => {});
+  window.scrollTo(0, 0); mark(true); setTimeout(() => mark(true), 80);
+}
+// Back to the library. The reading stays loaded (and keeps playing); the mini player shows it.
+function showLibrary(quiet) {
+  readerOn = false;
+  $('reader').hidden = true; $('player').hidden = true; $('home').hidden = false;
+  $('reader').style.transform = '';
+  if (!$('tocsheet').hidden) $('tocsheet').hidden = true;
+  if (nat && doc && !quiet) nat.plugin.setOpen({ open: false }).catch(() => {});
+  updateMini(); refresh(); window.scrollTo(0, 0);
+}
+// Stop and unload: the mini player's close button, or the reading was removed.
+function closeDoc() {
+  if (!doc) return;
+  stopAll(); clearSleep();
+  if (nat) nat.plugin.closeReading({ id: doc.id }).catch(() => {});
+  doc = null; S = []; spans = []; outline = [];
+  if (readerOn) { readerOn = false; $('reader').hidden = true; $('player').hidden = true; $('home').hidden = false; }
+  updateMini();
+}
+let shownChap;
+function showChapter() {
+  const { chapter, current } = outlineAt(outline, cur);
+  const label = chapter ? (current && current !== chapter ? `${chapter.title} · ${current.title}` : chapter.title) : '';
+  if (label === shownChap) return;
+  shownChap = label;
+  $('curchap').hidden = !label; $('curchap').textContent = label;
+}
+function updateMini() {
+  const m = $('mini');
+  m.hidden = !doc || readerOn;
+  if (m.hidden) return;
+  const { chapter, current } = outlineAt(outline, cur);
+  $('mtitle').textContent = doc.title;
+  $('mchap').textContent = (current || chapter) ? (current || chapter).title : `${pctAt(cur)}%`;
+  $('mprog').style.width = pctAt(cur) + '%';
+  $('mppath').setAttribute('d', playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5v14l11-7z');
+  $('mpp').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+}
+$('mopen').onclick = () => { if (doc) showReader(); };
+$('mpp').onclick = () => playing ? pause() : play();
+$('mclose').onclick = closeDoc;
 function mark(scroll) {
+  if (!doc) return;
   spans.forEach((s, i) => { s.classList.toggle('cur', i === cur); s.classList.toggle('done', i < cur); });
+  showChapter(); updateMini();
   $('seek').value = cur;
   const tot = cum[cum.length - 1] || 1;
   $('pct').textContent = Math.round(100 * cum[cur] / tot) + '%';
   const m = Math.round((tot - cum[cur]) / (175 * effRate()));
   $('left').textContent = m < 1 ? 'under a minute left' : m + ' min left';
-  if (scroll && spans[cur]) {
+  if (scroll && readerOn && spans[cur]) {
     const r = spans[cur].getBoundingClientRect(), bot = innerHeight - $('player').offsetHeight - 20;
     if (r.top < 20 || r.bottom > bot) spans[cur].scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
   }
@@ -197,8 +265,9 @@ const effRate = () => Math.min(engine().maxRate, prefs.rate);
 let lock = null;
 async function grabLock() { if (nat) return; try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
 function releaseLock() { try { lock && lock.release(); lock = null; } catch {} }
-function icon() { $('ppath').setAttribute('d', playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5v14l11-7z'); $('pp').setAttribute('aria-label', playing ? 'Pause' : 'Play'); }
+function icon() { $('ppath').setAttribute('d', playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5v14l11-7z'); $('pp').setAttribute('aria-label', playing ? 'Pause' : 'Play'); updateMini(); }
 function play() {
+  if (!doc) return;
   if (!nat && !isKokoro() && !synth) { pnote('This browser has no built-in voices. Try Chrome, Safari or Edge.'); return; }
   playing = true; icon(); grabLock();
   if (nat && nat.isKokoro && natKokoro && natKokoro.status === 'loading') pnote('Preparing the Kokoro voice… The first launch measures this phone, which takes a few seconds.');
@@ -230,20 +299,21 @@ function showSleep() {
     const m = Math.floor(left / 60000), s = Math.floor(left / 1000) % 60;
     $('sleepleft').textContent = `Sleep in ${m}:${String(s).padStart(2, '0')}`;
   } else {
-    $('sleepleft').textContent = { section: 'Stopping at the end of this section', chapter: 'Stopping at the end of this chapter', end: 'Stopping at the end of the reading' }[sleep.at];
+    $('sleepleft').textContent = { section: 'Stopping at the end of this section', chapter: 'Stopping at the end of this chapter', end: 'Stopping at the end of the reading' }[sleep.at] || 'Stopping at the point you chose';
   }
 }
-function setSleep(opt) {
+// `restoring`: taken from the native player after a reload, so there's nothing to send back.
+function setSleep(opt, restoring) {
   clearInterval(sleepTick);
-  sleep = opt.min ? { kind: 'min', until: Date.now() + opt.min * 60000 } : { kind: 'at', at: opt.at, stopAt: stopFor(opt.at) };
+  sleep = opt.until ? { kind: 'min', until: opt.until } : opt.min ? { kind: 'min', until: Date.now() + opt.min * 60000 } : { kind: 'at', at: opt.at, stopAt: opt.stopAt ?? stopFor(opt.at) };
   showSleep();
   sleepTick = setInterval(showSleep, 1000);
-  syncSleep();
+  if (!restoring) syncSleep();
 }
 // The native player enforces the timer so it works while locked; the countdown here is display.
 function syncSleep() {
   if (!nat || !sleep) return;
-  nat.setSleep(sleep.kind === 'min' ? { minutes: Math.max(0, sleep.until - Date.now()) / 60000 } : { stopAt: sleep.stopAt });
+  nat.setSleep(sleep.kind === 'min' ? { minutes: Math.max(0, sleep.until - Date.now()) / 60000 } : { stopAt: sleep.stopAt, at: sleep.at });
 }
 $('sleepbtn').onclick = () => { $('sleepsheet').hidden = false; };
 $('sleepcancel').onclick = () => { $('sleepsheet').hidden = true; };
@@ -561,8 +631,21 @@ $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeNo
 $('nmic').onclick = () => recOn ? stopDict() : startDict();
 $('notebtn').onclick = () => openNote(cur, true);
 
-// Tap a sentence to jump; long-press (touch) or right-click to add a note there.
-$('art').addEventListener('click', e => { if (Date.now() < noClick) return; const s = e.target.closest('span[data-i]'); if (s) jump(+s.dataset.i); });
+// Tap a sentence to jump there; double-tap to play from it; long-press (touch) or right-click to add a note.
+let lastTap = { i: -1, t: 0 };
+$('art').addEventListener('click', e => {
+  if (Date.now() < noClick) return;
+  const s = e.target.closest('span[data-i]'); if (!s) return;
+  const i = +s.dataset.i, now = Date.now();
+  if (lastTap.i === i && now - lastTap.t < 400) {
+    lastTap = { i: -1, t: 0 };
+    if (!playing) { if (cur !== i) jump(i); play(); }
+    return;
+  }
+  lastTap = { i, t: now };
+  jump(i);
+});
+$('art').addEventListener('dblclick', e => e.preventDefault());
 let lp = null;
 $('art').addEventListener('touchstart', e => { const s = e.target.closest('span[data-i]'); if (!s) return; lp = { s, t: Date.now(), timer: setTimeout(() => s.classList.add('press'), 450) }; }, { passive: true });
 $('art').addEventListener('touchmove', () => { if (lp) { clearTimeout(lp.timer); lp.s.classList.remove('press'); lp = null; } }, { passive: true });
@@ -603,9 +686,28 @@ $('ndl').onclick = () => download(safeName(doc.title) + ' - notes.md', notesMd()
 function setFs(d) { prefs.fs = Math.max(15, Math.min(30, prefs.fs + d)); document.documentElement.style.setProperty('--fs', prefs.fs + 'px'); savePrefs(); }
 $('smaller').onclick = () => setFs(-2);
 $('bigger').onclick = () => setFs(2);
-$('back').onclick = () => { stopAll(); if (nat && doc) nat.plugin.closeReading({ id: doc.id }); doc = null; $('reader').hidden = true; $('player').hidden = true; $('home').hidden = false; refresh(); window.scrollTo(0, 0); };
+$('back').onclick = () => showLibrary();
+
+// ---------- contents ----------
+function openToc() {
+  if (!outline.length) return;
+  const { current } = outlineAt(outline, cur);
+  $('toclist').innerHTML = outline.map((o, k) => `<li><button class="l${o.level}${o === current ? ' cur' : ''}" data-k="${k}"${o === current ? ' aria-current="true"' : ''}><span>${esc(o.title)}</span><span class="p">${pctAt(o.sentence)}%</span></button></li>`).join('');
+  $('tocsheet').hidden = false;
+  const c = $('toclist').querySelector('.cur'); if (c) c.scrollIntoView({ block: 'center' });
+}
+$('tocbtn').onclick = openToc;
+$('curchap').onclick = openToc;
+$('tocclose').onclick = () => { $('tocsheet').hidden = true; };
+$('tocsheet').addEventListener('click', e => {
+  if (e.target.id === 'tocsheet') { $('tocsheet').hidden = true; return; }
+  const b = e.target.closest('[data-k]'); if (!b) return;
+  $('tocsheet').hidden = true;
+  jump(outline[+b.dataset.k].sentence);
+});
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('sleepsheet').hidden) { $('sleepsheet').hidden = true; return; }
+  if (e.key === 'Escape' && !$('tocsheet').hidden) { $('tocsheet').hidden = true; return; }
   if (e.key === 'Escape' && !$('expsheet').hidden && !exporting) { $('expsheet').hidden = true; return; }
   if (!$('sheet').hidden) { if (e.key === 'Escape') closeNote(false); else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) saveNote(); return; }
   if ($('reader').hidden || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -709,12 +811,18 @@ async function resync() {
   if (doc && st.loaded && st.id === doc.id) {
     cur = Math.min(st.index, S.length - 1); playing = !!st.playing; icon(); mark(true); flushPos();
     if (sleep && st.sleepUntil == null && st.sleepStopAt == null) clearSleep();
-  } else if (!st.loaded && st.id && !doc) {
-    // iOS closed the app: keep the place the native player reached, and reopen that reading.
+  } else if (st.loaded && st.id && !doc) {
+    // The page reloaded under a running player: iOS closed the web view to free memory (often
+    // while locked) and it came back on the library. Reattach to the reading without touching the audio.
+    await refresh();
+    await openDoc(st.id, null, null, { attach: st, show: st.open !== false });
+  } else if (!st.loaded && st.id && !doc && !st.closed) {
+    // iOS closed the app: keep the place the native player reached, and bring that reading back
+    // (on the reader, or on the library with the mini player, wherever the reader was).
     const r = (await store.listReadings()).find(d => d.id === st.id);
     if (!r) return;
     if ((st.t || 0) > (r.updated || 0) && st.index !== r.pos) await store.patchReading(st.id, { pos: st.index, updated: Date.now() });
-    if (st.open) { await refresh(); await openDoc(st.id); }
+    await refresh(); await openDoc(st.id, null, null, { show: !!st.open });
   }
 }
 
@@ -729,7 +837,7 @@ async function importInbox() {
     // Oldest first, so the newest one is what's open at the end.
     for (const it of items || []) {
       try {
-        if (it.kind === 'file' && it.path) await importNativeFile(it.path, it.name);
+        if (it.kind === 'file' && it.path) await importNativeFile(it.path, it.name, it.title);
         else if (it.kind === 'url' && it.url) await importUrl(it.url, it.title);
         else if (it.text) await addReading(it.title || '', finishParas(textToParas(it.text), cleanup()), 'share');
         n++;
@@ -739,12 +847,15 @@ async function importInbox() {
   importing = false;
   return n;
 }
-async function importNativeFile(path, name) {
+// Some apps share a file under a generic name ("PDF document", "Attachment"); the title that came
+// with the share is better then.
+const GENERIC_NAME = /^(pdf document|epub publication|office open xml.*|data|attachment|document|shared|untitled)( \d+)?$/i;
+async function importNativeFile(path, name, title) {
   const res = await fetch(Capacitor.convertFileSrc(path));
   if (!res.ok) throw new Error(`Could not open ${name}.`);
   const file = new File([await res.blob()], name || 'document');
   const r = await readFile(file, cleanup(), setStatus);
-  await addReading(r.title, r.paras, 'file');
+  await addReading(GENERIC_NAME.test(r.title) && title && !GENERIC_NAME.test(title) ? title : r.title, r.paras, 'file');
 }
 async function importUrl(url, title) {
   setStatus('Getting the page…');

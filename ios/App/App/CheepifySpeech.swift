@@ -32,6 +32,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         CAPPluginMethod(name: "exportEstimate", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "fetchPage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "takeInbox", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setOpen", returnType: CAPPluginReturnPromise),
     ]
 
     // Queue
@@ -62,11 +63,24 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     // Sleep timer
     private var sleepUntil: Date?
     private var sleepStopAt: Int?
+    private var sleepAt = ""   // what the stop point is ("section", "chapter", "end"), for the UI after a reload
 
     // Export
     private var exportSynth: AVSpeechSynthesizer?
     private var exportCancelled = false
     private var abortRender: (() -> Void)?
+
+    // Audio session work (setCategory, setActive) can block for a while, so it runs off the main thread.
+    private let sessionQueue = DispatchQueue(label: "cheepify.audiosession", qos: .userInitiated)
+    private var sessionActive = false   // main thread
+    private var startToken = 0          // a newer start, pause or stop cancels a start waiting for the session
+
+    // Whether the reader screen is showing (else the library, with the mini player), so a relaunch
+    // after iOS closed the app comes back to the same screen.
+    private var readerOpen = true
+    // How many times iOS killed the web view (it reloads and reattaches to this player).
+    private var webReloads = 0
+    private var lastWebReload: Date?
 
     private static let posKey = "cheepify.native.position"
 
@@ -82,11 +96,18 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         nc.addObserver(self, selector: #selector(onEngineConfigChange), name: .AVAudioEngineConfigurationChange, object: nil)
         nc.addObserver(self, selector: #selector(onForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         nc.addObserver(self, selector: #selector(onInboxChanged), name: .cheepifyInbox, object: nil)
+        nc.addObserver(self, selector: #selector(onMemoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        nc.addObserver(self, selector: #selector(onWebReload), name: .cheepifyWebReload, object: nil)
+        sessionQueue.async {
+            do { try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: []) } catch {
+                CAPLog.print("CheepifySpeech: audio session category error \(error)")
+            }
+        }
         // Load and warm up Kokoro now, in the background, so the first play is quick.
         kokoro.load()
-        // Keep cached audio only for the reading that may reopen after a relaunch.
+        // Keep cached audio only for the reading that may come back after a relaunch.
         let saved = UserDefaults.standard.dictionary(forKey: Self.posKey)
-        AudioCache.shared.removeAll(except: (saved?["open"] as? Bool ?? false) ? (saved?["id"] as? String ?? "") : "")
+        AudioCache.shared.removeAll(except: (saved?["closed"] as? Bool ?? false) ? "" : (saved?["id"] as? String ?? ""))
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.setupRemoteCommands()
@@ -122,8 +143,11 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         let start = call.getInt("start") ?? 0
         let t = call.getString("title") ?? "Cheepify"
         let id = call.getString("id") ?? ""
+        let open = call.getBool("open") ?? true
         DispatchQueue.main.async {
             self.halt()
+            if !self.readingId.isEmpty && self.readingId != id { AudioCache.shared.remove(self.readingId) }
+            self.readerOpen = open
             self.sentences = list
             self.paraEnds = Set(ends)
             self.kplayer.sentences = list
@@ -143,18 +167,29 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         }
     }
 
-    /// The reader was closed: stop, forget its cached audio, and don't reopen it at launch.
+    /// The reading was closed (the mini player's close button, or removed): stop, forget its cached
+    /// audio, and don't bring it back at launch.
     @objc func closeReading(_ call: CAPPluginCall) {
         let id = call.getString("id") ?? ""
         DispatchQueue.main.async {
             if id == self.readingId || id.isEmpty {
                 self.halt()
-                self.savePosition(open: false)
+                self.savePosition(closed: true)
                 self.sentences = []
                 self.kplayer.sentences = []
                 self.updateNowPlaying()
             }
             if !id.isEmpty { AudioCache.shared.remove(id) }
+            call.resolve()
+        }
+    }
+
+    /// The reader screen opened or closed (playback carries on either way).
+    @objc func setOpen(_ call: CAPPluginCall) {
+        let open = call.getBool("open") ?? true
+        DispatchQueue.main.async {
+            self.readerOpen = open
+            self.savePosition()
             call.resolve()
         }
     }
@@ -207,7 +242,10 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     @objc func setRate(_ call: CAPPluginCall) {
         let r = Float(call.getDouble("rate") ?? 1)
         DispatchQueue.main.async {
-            self.rate = max(0.5, min(3, r))
+            let new = max(0.5, min(3, r))
+            // Same speed: keep the audio generated ahead.
+            guard new != self.rate else { call.resolve(); return }
+            self.rate = new
             self.kplayer.speed = max(0.7, min(2.0, self.rate))
             self.kplayer.invalidate()  // what's generated ahead was for the old speed
             self.updateNowPlaying()
@@ -283,9 +321,11 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     @objc func setSleep(_ call: CAPPluginCall) {
         let minutes = call.getDouble("minutes")
         let stopAt = call.getInt("stopAt")
+        let at = call.getString("at") ?? ""
         DispatchQueue.main.async {
             self.sleepUntil = minutes.map { Date().addingTimeInterval($0 * 60) }
             self.sleepStopAt = stopAt
+            self.sleepAt = at
             call.resolve()
         }
     }
@@ -300,16 +340,19 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     @objc func state(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             var out: [String: Any] = ["index": self.index, "playing": self.playing, "id": self.readingId, "loaded": !self.sentences.isEmpty,
+                                      "open": self.readerOpen, "count": self.sentences.count, "webReloads": self.webReloads,
                                       "voice": self.kokoroSid.flatMap { sid in KokoroVoices.all.first { $0.sid == sid }.map { "kokoro:" + $0.key } } ?? (self.voice?.identifier ?? "")]
             if let u = self.sleepUntil { out["sleepUntil"] = u.timeIntervalSince1970 * 1000 }
-            if let s = self.sleepStopAt { out["sleepStopAt"] = s }
+            if let s = self.sleepStopAt { out["sleepStopAt"] = s; out["sleepAt"] = self.sleepAt }
             // Last position saved natively, in case the app was closed while locked.
             if self.sentences.isEmpty, let saved = UserDefaults.standard.dictionary(forKey: Self.posKey) {
                 out["id"] = saved["id"] as? String ?? ""
                 out["index"] = saved["index"] as? Int ?? 0
                 out["t"] = saved["t"] as? Double ?? 0
                 out["open"] = saved["open"] as? Bool ?? false
+                out["closed"] = saved["closed"] as? Bool ?? !(saved["open"] as? Bool ?? false)
             }
+            if let w = self.lastWebReload { out["lastWebReload"] = w.timeIntervalSince1970 * 1000 }
             call.resolve(out)
         }
     }
@@ -322,10 +365,20 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             index = max(0, min(i, sentences.count - 1))
             paused = false
         }
-        activateSession()
         configureRemoteCommands()
         playing = true
         interrupted = false
+        startToken += 1
+        let t = startToken
+        withActiveSession { [weak self] in
+            guard let self = self, t == self.startToken, self.playing else { return }
+            self.startBackend()
+        }
+        updateNowPlaying()
+        if notify { emitState("playing") }
+    }
+
+    private func startBackend() {
         if useKokoro {
             if paused && kplayer.isPaused { kplayer.resume() } else { synth.stopSpeaking(at: .immediate); kplayer.start(at: index) }
             paused = false
@@ -336,14 +389,13 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             paused = false
             speakCurrent(leadIn: false)
         }
-        updateNowPlaying()
-        if notify { emitState("playing") }
     }
 
     private func pausePlaying(reason: String, notify: Bool = true) {
         guard playing else { return }
         playing = false
-        if useKokoro { kplayer.pause(); paused = true } else {
+        startToken += 1
+        if useKokoro { if kplayer.active { kplayer.pause(); paused = true } else { paused = false } } else {
             paused = synth.pauseSpeaking(at: .word)
             if !paused { cancelSpeech() }
         }
@@ -355,6 +407,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     /// Stop without a state event; the queue and position stay.
     private func halt() {
         playing = false
+        startToken += 1
         paused = false
         interrupted = false
         cancelSpeech()
@@ -427,6 +480,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         updateNowPlaying()
         DispatchQueue.main.async {
             // After the backend has finished its own callback.
+            guard !self.playing else { return }
             self.kplayer.stop()
             self.kplayer.shutdown()
             self.deactivateSession()
@@ -451,25 +505,54 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         sleepStopAt = nil
     }
 
-    private func savePosition(open: Bool = true) {
+    private func savePosition(closed: Bool = false) {
         guard !readingId.isEmpty else { return }
-        UserDefaults.standard.set(["id": readingId, "index": index, "t": Date().timeIntervalSince1970 * 1000, "open": open], forKey: Self.posKey)
+        UserDefaults.standard.set(["id": readingId, "index": index, "t": Date().timeIntervalSince1970 * 1000,
+                                   "open": readerOpen && !closed, "closed": closed], forKey: Self.posKey)
     }
 
     // MARK: - Audio session
 
-    private func activateSession() {
-        let s = AVAudioSession.sharedInstance()
-        do {
-            try s.setCategory(.playback, mode: .spokenAudio, options: [])
-            try s.setActive(true)
-        } catch {
-            CAPLog.print("CheepifySpeech: audio session error \(error)")
+    /// Activates the audio session on `sessionQueue` (it can block), then runs `then` on the main thread.
+    private func withActiveSession(_ then: @escaping () -> Void) {
+        if sessionActive { then(); return }
+        sessionQueue.async {
+            let s = AVAudioSession.sharedInstance()
+            do {
+                if s.category != .playback || s.mode != .spokenAudio { try s.setCategory(.playback, mode: .spokenAudio, options: []) }
+                try s.setActive(true)
+            } catch {
+                CAPLog.print("CheepifySpeech: audio session error \(error)")
+            }
+            DispatchQueue.main.async {
+                self.sessionActive = true
+                then()
+            }
         }
     }
 
     private func deactivateSession() {
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        sessionActive = false
+        sessionQueue.async {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
+    /// Low on memory and nothing is playing or exporting: let the Kokoro model go (it reloads on the
+    /// next play). The web view is what iOS closes first under memory pressure.
+    @objc private func onMemoryWarning() {
+        DispatchQueue.main.async {
+            CAPLog.print("CheepifySpeech: memory warning (playing: \(self.playing))")
+            guard !self.playing, self.exportSynth == nil else { return }
+            self.kokoro.queue.async { self.kokoro.unload() }
+        }
+    }
+
+    @objc private func onWebReload() {
+        DispatchQueue.main.async {
+            self.webReloads += 1
+            self.lastWebReload = Date()
+        }
     }
 
     @objc private func onInterruption(_ n: Notification) {
@@ -477,6 +560,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         DispatchQueue.main.async {
             if type == .began {
+                self.sessionActive = false
                 if self.playing {
                     self.pausePlaying(reason: "interrupted")
                     self.interrupted = true
@@ -721,9 +805,14 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             AudioCache.shared.io.async {
                 if let hit = player.cachedSentence(text, sid: sid, speed: speed) { cont.resume(returning: hit); return }
                 self.kokoro.queue.async {
-                    let s = self.kokoro.generate(text, sid: sid, speed: speed)
-                    if !s.isEmpty { AudioCache.shared.write(reading, AudioCache.key(text, sid: sid, speed: speed), s) }
-                    cont.resume(returning: s)
+                    var out: [Float] = []
+                    for (k, p) in Pieces.of(text, fast: false).enumerated() {
+                        let s = self.kokoro.generate(p, sid: sid, speed: speed)
+                        if !s.isEmpty { AudioCache.shared.write(reading, AudioCache.key(p, sid: sid, speed: speed), s) }
+                        if k > 0 { out += [Float](repeating: 0, count: Int(Pieces.gap * KokoroEngine.sampleRate)) }
+                        out += s
+                    }
+                    cont.resume(returning: out)
                 }
             }
         }
@@ -747,8 +836,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
                 for t in list {
                     let w = t.split(separator: " ").count
                     words += w
-                    let hit = isKokoro && (AudioCache.shared.has(reading, AudioCache.key(t, sid: sid, speed: speed)) ||
-                        FastStart.split(t).count == 2 && FastStart.split(t).allSatisfy { AudioCache.shared.has(reading, AudioCache.key($0, sid: sid, speed: speed)) })
+                    let hit = isKokoro && KokoroPlayer.isCached(t, reading: reading, sid: sid, speed: speed)
                     if hit { cached += 1 } else { uncachedWords += w }
                 }
                 // About 165 words a minute at 1x, plus the pauses between sentences.
