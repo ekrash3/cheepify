@@ -207,13 +207,15 @@ enum ShareIntake {
 
     /// Copies a file attachment somewhere it outlives the provider's callback.
     static func copyFile(_ p: NSItemProvider, type: UTType) async throws -> URL {
-        try await withCheckedThrowingContinuation { cont in
+        // Read what the callback needs first: the provider itself isn't Sendable.
+        let suggested = p.suggestedName
+        return try await withCheckedThrowingContinuation { cont in
             _ = p.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
                 guard let url = url else { cont.resume(throwing: error ?? CocoaError(.fileReadUnknown)); return }
                 let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
                 do {
                     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                    var name = (p.suggestedName?.isEmpty == false ? p.suggestedName! : url.lastPathComponent).replacingOccurrences(of: "/", with: "-")
+                    var name = (suggested?.isEmpty == false ? suggested! : url.lastPathComponent).replacingOccurrences(of: "/", with: "-")
                     let ext = type == .data ? url.pathExtension : (type.preferredFilenameExtension ?? url.pathExtension)
                     if (name as NSString).pathExtension.isEmpty && !ext.isEmpty { name += "." + ext }
                     let dest = dir.appendingPathComponent(name)

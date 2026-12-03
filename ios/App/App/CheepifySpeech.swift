@@ -685,8 +685,8 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             bgTask = UIApplication.shared.beginBackgroundTask(withName: "cheepify-export") {
                 UIApplication.shared.endBackgroundTask(bgTask); bgTask = .invalid
             }
-            self.exportBackgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-                self?.notifyListeners("exportBackground", data: [:])
+            self.exportBackgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak plugin = self] _ in
+                plugin?.notifyListeners("exportBackground", data: [:])
             }
             Task { @MainActor in
                 defer {
@@ -800,10 +800,10 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     /// One sentence with Kokoro: from the playback cache when it's there, otherwise generated
     /// (on the shared queue; playback is paused) and cached.
     private func kokoroSamples(_ text: String, sid: Int, speed: Float) async -> [Float] {
-        let reading = readingId, player = kplayer
+        let reading = readingId
         return await withCheckedContinuation { cont in
             AudioCache.shared.io.async {
-                if let hit = player.cachedSentence(text, sid: sid, speed: speed) { cont.resume(returning: hit); return }
+                if let hit = AudioCache.shared.sentence(reading, text, sid: sid, speed: speed) { cont.resume(returning: hit); return }
                 self.kokoro.queue.async {
                     var out: [Float] = []
                     for (k, p) in Pieces.of(text, fast: false).enumerated() {

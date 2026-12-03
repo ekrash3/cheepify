@@ -190,6 +190,21 @@ final class AudioCache {
         }
     }
 
+    /// A whole sentence from the cache (cut in pieces either way playback cuts them), or nil.
+    func sentence(_ reading: String, _ text: String, sid: Int, speed: Float) -> [Float]? {
+        for fast in [false, true] {
+            var out: [Float] = []
+            var ok = true
+            for (k, p) in Pieces.of(text, fast: fast).enumerated() {
+                guard let a = read(reading, AudioCache.key(p, sid: sid, speed: speed)) else { ok = false; break }
+                if k > 0 { out += [Float](repeating: 0, count: Int(Pieces.gap * KokoroEngine.sampleRate)) }
+                out += a
+            }
+            if ok { return out }
+        }
+        return nil
+    }
+
     func remove(_ reading: String) { io.async { try? FileManager.default.removeItem(at: self.dir(reading)) } }
 
     /// Drop every reading's audio except `keep` (the one that may reopen after a relaunch).
@@ -499,17 +514,7 @@ final class KokoroPlayer {
     /// Audio for one whole sentence from the cache (its usual pieces, or its fast-start pieces),
     /// if all of it is there. Call off the main thread.
     func cachedSentence(_ text: String, sid: Int, speed: Float) -> [Float]? {
-        for fast in [false, true] {
-            var out: [Float] = []
-            var ok = true
-            for (k, p) in Pieces.of(text, fast: fast).enumerated() {
-                guard let a = cache.read(readingId, AudioCache.key(p, sid: sid, speed: speed)) else { ok = false; break }
-                if k > 0 { out += [Float](repeating: 0, count: Int(Pieces.gap * KokoroEngine.sampleRate)) }
-                out += a
-            }
-            if ok { return out }
-        }
-        return nil
+        cache.sentence(readingId, text, sid: sid, speed: speed)
     }
 
     /// Whether `cachedSentence` would find it. Call off the main thread.
