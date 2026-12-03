@@ -1,0 +1,51 @@
+# Cheepify: decisions and learnings
+
+Newest context first within each section. Dates are when the thing was learned or decided.
+
+## Product decisions (the maintainer)
+
+- **2026-12-01:** Build it as a Speechify replacement for his readings (coursepacks, articles). Started as a Claude artifact, then an open-source repo, `ekrash3/cheepify` (private until ready).
+- **2026-12-01:** Name: Cheepify. The Speechify trademark risk was raised; the maintainer doesn't mind.
+- **2026-12-02:** **Kokoro is the default voice everywhere it's supported**, with every other voice on the device discovered and offered after it.
+- **2026-12-02:** iPhone install: free Xcode Personal Team (7-day re-run), no SideStore. **No TestFlight or App Store for now** (both need the $99 program). Others get the web app by link; Android APK is a later option.
+- **2026-12-02:** Must have: lock-screen playback, a sleep timer (minutes, end of section, chapter or reading), MP3 export, share from other apps, double-tap to play from a sentence, chapters and sections, a mini player.
+- **2026-12-03:** Long-press opens a menu (Add note, Skip things like this); a Notebook view with a section per reading (issues #13 and #18).
+- **2026-12-02:** Library location choice (on device, iCloud Drive, any Files folder, desktop folder) planned in `docs/storage-plan.md`; Notion only as a later notes export.
+- **2026-12-03:** Backlog lives in GitHub Issues on the repo.
+
+## Platform constraints (why the architecture looks like this)
+
+- **iOS suspends a web page's JavaScript and speech when the phone locks.** Web Speech and Web Audio stop. Hence the native app, with the native side owning the sentence queue.
+- **iOS does keep an `<audio>` element playing while locked,** with Media Session controls. That's the basis of the planned web "Prepare for locked listening" mode (pre-rendered audio).
+- **An idle background audio app gets suspended within about 30 seconds,** and may then be killed. If Kokoro falls behind, schedule silence instead of letting the engine stop.
+- **iOS can kill just the WKWebView content process under memory pressure.** Capacitor reloads the page, which looked like "landing on the library". The page must reattach to the running native player.
+- **Web views can't download files** in the app, so exports go through a native `saveFile` and the share sheet.
+- **Messages shares PDFs as file URLs,** not data. A share extension activation rule that only accepts plain links or typed data won't show Cheepify there.
+- **The free Personal Team can use App Groups** (verified with a signed build), so the share extension works without the $99 program. The built-in iCloud container needs the paid program; use the Files folder picker instead.
+- **Extension pages can't load code from a CDN** (MV3 CSP), so libraries are vendored and web Kokoro is web-app only.
+- **Web pages can't fetch other sites** from a sandboxed artifact or a plain web app (CORS). The extension (Readability in the page) and the native app (`fetchPage`) can.
+- **Pages on a private repo needs a paid GitHub plan.** The Pages workflow is manual-only until the repo goes public.
+- **Claude-artifact capabilities** (Claude voices, database sync, dictation) only exist inside claude.ai; the open-source version replaces them with device voices, Kokoro, IndexedDB and Web Speech recognition.
+
+## Kokoro and sherpa-onnx
+
+- **Pin sherpa-onnx at 1.13.8.** 2.x's Kokoro front end silently skips words missing from its lexicon ("articles", "1985", "Bourdieu", "Neoliberalization", "42" in a test). 1.13.8 falls back to espeak-ng.
+- **Model:** `kokoro-int8-multi-lang-v1_0` trimmed to English (about 143 MB). The smaller English-only model doesn't include Heart. Heart is speaker id 3, read from `speaker2id`, never guessed.
+- **Speed:** RTF about 0.5 on an M-series Mac with 2 threads; slower on the phone. One sentence-length generation can take about 4.7 s, so start with a short first piece (about 1 s) and buffer about 50 s ahead.
+- **Memory:** about 400 MB loaded, peaks near 775 MB on long sentences. Generating in pieces of at most about 150 characters and benchmarking one model at a time cut the peak to about 470 MB.
+- **espeak-ng is GPL-3.0.** It doesn't matter for a personal install; distributed iOS builds would be GPL.
+- **The web Kokoro (kokoro-js 1.2.1, q8, wasm)** worked in headless Chrome: model download plus a short chapter export in about 27 s. It sounds lovely (the maintainer's verdict on the sample).
+- **Ideas not yet tried** (issues #2 to #9): CoreML or the Neural Engine, time-stretch for speed, two or three sentences per call, background pre-render, text normalization, a pronunciation list, audio polish, the full-precision model.
+
+## Text cleanup
+
+- **Academic PDFs need:** citation removal ((Author, 2019), [12]), footnote numbers glued to words, repeated running headers, footers and page numbers (detected by repetition across at least 40% of pages), hyphenation joins, and stopping at References. All are toggles.
+- **PDF paragraphs are rebuilt from line gaps** (more than 1.45 times the median) and short last lines.
+- **Still open:** two-column reading order, footnotes and captions, tables, line numbers (issues #10 to #14). Plan to build a test corpus from real readings.
+
+## Process notes
+
+- **The maintainer works across this chat (planning) and Claude Code on his Mac (building).** Plans go in `docs/*.md` and issues; Claude Code builds from them and reports a phone test list.
+- **Pushing plan docs to `main` while Claude Code works on `ios-app`** avoids collisions. Separate files avoid merge conflicts.
+- **Xcode:** a device must be connected once (Developer Mode on) before free signing can create a profile. Xcode 26 has no "Connect via network" checkbox; pairing is automatic. "SIGKILL" in the debugger usually means the app was stopped from outside (re-run, swipe away, iOS reclaiming it), not a crash. Test with the app opened from its icon, not attached to Xcode.
+- **Prompts that worked:** a numbered list of fixes with explicit decisions (for example "free Personal Team", "pin version X", "bundle, don't download") lets Claude Code one-shot a round. Always end with "build for device, commit, push, give me a phone test list".
