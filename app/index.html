@@ -40,11 +40,18 @@
 
     <details>
       <summary>Cleanup options</summary>
+      <p class="note">Skipped text stays in the reading, dimmed and not read aloud. Tap it in the reader to include it. These apply to readings you add from now on.</p>
       <label class="ck"><input type="checkbox" id="oCite" checked> Skip in-text citations, like (Smith, 2019) or [12]</label>
       <label class="ck"><input type="checkbox" id="oFoot" checked> Skip footnote numbers stuck to words</label>
+      <label class="ck"><input type="checkbox" id="oFnotes" checked> Skip footnotes at the bottom of the page (PDF, EPUB)</label>
+      <label class="ck"><input type="checkbox" id="oCaps" checked> Skip figure and table captions, sources and chart text</label>
+      <label class="ck"><input type="checkbox" id="oTables" checked> Skip tables</label>
+      <label class="ck"><input type="checkbox" id="oLinenums" checked> Skip line numbers in the margin (PDF)</label>
+      <label class="ck"><input type="checkbox" id="oMath" checked> Skip equations</label>
+      <label class="ck"><input type="checkbox" id="oHead" checked> Skip repeated page headers, footers, page numbers and sideways margin text (PDF)</label>
+      <label class="ck"><input type="checkbox" id="oRefs" checked> Skip References, Notes or Bibliography sections</label>
       <label class="ck"><input type="checkbox" id="oUrl" checked> Say "link" instead of reading out web addresses</label>
-      <label class="ck"><input type="checkbox" id="oHead" checked> Skip repeated page headers, footers and page numbers (PDF)</label>
-      <label class="ck"><input type="checkbox" id="oRefs" checked> Stop at References, Bibliography or Works Cited</label>
+      <label class="ck"><input type="checkbox" id="oShowskip" checked> Show skipped text in the reader</label>
       <p class="note">These apply when you add a reading.</p>
     </details>
     <details id="voicebox">
@@ -106,6 +113,19 @@
       <button class="ghost" id="ncancel">Cancel</button>
     </div>
     <p class="note" id="nhint"></p>
+  </div>
+</div>
+
+<div class="sheet" id="skipsheet" hidden>
+  <div class="sin" role="dialog" aria-modal="true" aria-labelledby="skh">
+    <h3 id="skh">Skipped text</h3>
+    <p class="q sktext" id="sktext"></p>
+    <div class="row">
+      <button class="pill" id="skone">Include this</button>
+      <button class="ghost" id="skall">Include all</button>
+      <button class="ghost" id="skcancel">Cancel</button>
+    </div>
+    <p class="note">Included text is read aloud from now on. To skip less in new readings, change Cleanup options.</p>
   </div>
 </div>
 

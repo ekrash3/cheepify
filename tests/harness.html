@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Cheepify import harness</title>
+<script type="module">
+  import { readFile, readPage } from '../app/js/importers.js';
+  import { toReading, DEFAULT_CLEANUP } from '../app/js/text.js';
+  // Import one file the way the app does and return the stored shape.
+  window.importForTest = async (url, name, opts = {}) => {
+    const o = { ...DEFAULT_CLEANUP, ...opts };
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('fetch ' + url + ' ' + res.status);
+    const r = /\.html?$/i.test(name)
+      ? await readPage(await res.text(), opts.pageUrl || '', o)
+      : await readFile(new File([await res.blob()], name), o);
+    return toReading(r.title, r.paras);
+  };
+  window.harnessReady = true;
+</script>

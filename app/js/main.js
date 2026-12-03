@@ -1,5 +1,6 @@
-import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure, inferOutline, outlineAt } from './text.js';
-import { readFile, loadScript } from './importers.js';
+import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure, inferOutline, outlineAt, includeSkips, SKIP_LABEL } from './text.js';
+import { readFile, readPage, loadScript } from './importers.js';
+import { speakable } from './speak.js';
 import * as store from './store.js';
 import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, KOKORO_VOICES, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
 
@@ -15,12 +16,13 @@ if (NATIVE) document.documentElement.classList.add('native');
 
 // ---------- prefs ----------
 const PKEY = 'cheepify.prefs';
-const prefs = Object.assign({ rate: 1, voice: '', fs: 20, folder: 'all', kokoro: false, nativeKokoro: false }, (() => { try { return JSON.parse(localStorage.getItem(PKEY)) || {}; } catch { return {}; } })());
+const prefs = Object.assign({ rate: 1, voice: '', fs: 20, folder: 'all', kokoro: false, nativeKokoro: false, showSkips: true }, (() => { try { return JSON.parse(localStorage.getItem(PKEY)) || {}; } catch { return {}; } })());
 const savePrefs = () => { try { localStorage.setItem(PKEY, JSON.stringify(prefs)); } catch {} };
 const setStatus = (t, err) => { $('status').textContent = t; $('status').className = 'status' + (err ? ' err' : ''); };
 const pnote = t => { $('pnote').textContent = t; };
 pnote(IDLE_NOTE);
-const cleanup = () => ({ cite: $('oCite').checked, foot: $('oFoot').checked, url: $('oUrl').checked, head: $('oHead').checked, refs: $('oRefs').checked });
+const optId = k => 'o' + k[0].toUpperCase() + k.slice(1);
+const cleanup = () => Object.fromEntries(Object.keys(DEFAULT_CLEANUP).map(k => [k, $(optId(k)) ? $(optId(k)).checked : DEFAULT_CLEANUP[k]]));
 
 // ---------- library + folders ----------
 let lib = [], folders = [], fmode = '', pendingDel = null;
@@ -112,16 +114,17 @@ async function addReading(title, paras, source, url) {
   if (!paras.length) { setStatus('No readable text found.', true); return; }
   const r = toReading(title, paras);
   const meta = { id: store.newId(), title: r.title, folder: $('addto').value, n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '' };
-  try { await store.addReading(meta, r.paras); } catch (e) { setStatus('Could not save: ' + e.message, true); return; }
+  try { await store.addReading(meta, r.paras, r.skips); } catch (e) { setStatus('Could not save: ' + e.message, true); return; }
   setStatus('');
-  openDoc(meta.id, r.paras, meta);
+  openDoc(meta.id, r.paras, meta, { skips: r.skips });
 }
 
 // ---------- reader ----------
 // `doc` is the loaded reading. It stays loaded (and can keep playing) on the library screen,
 // where the mini player shows it; `readerOn` says whether the reader screen is showing.
-let doc = null, S = [], spans = [], cum = [], cur = 0, playing = false, struct = { sections: [], chapters: [] }, paraEnd = new Set();
-let outline = [], readerOn = false;
+// S: sentences as shown; SP: the same sentences as spoken (numbers, dates and abbreviations written out).
+let doc = null, S = [], SP = [], spans = [], cum = [], cur = 0, playing = false, struct = { sections: [], chapters: [] }, paraEnd = new Set();
+let outline = [], readerOn = false, docParas = [], skips = [];
 // opts.attach: the native player already has this reading (the page reloaded): follow it, don't reload it.
 // opts.show: false opens it on the library screen with the mini player.
 async function openDoc(id, paras, meta, opts = {}) {
@@ -130,13 +133,14 @@ async function openDoc(id, paras, meta, opts = {}) {
   const show = opts.show !== false;
   if (doc && doc.id === id && !opts.attach) { if (show) showReader(); return; }
   if (!opts.attach) stopAll();
-  paras = paras || await store.getText(id);
+  if (paras) skips = opts.skips || [];
+  else ({ paras, skips } = await store.getTextRow(id));
   doc = { ...meta };
+  docParas = paras;
   S = paras.flat();
+  SP = S.map(speakable);
   if (!S.length) { setStatus('That reading is empty.', true); return; }
-  let k = 0;
-  $('art').innerHTML = paras.map(p => '<p>' + p.map(s => `<span data-i="${k++}">${esc(s)} </span>`).join('') + '</p>').join('');
-  spans = [...$('art').querySelectorAll('span')];
+  renderArt(paras);
   cum = []; let w = 0; for (const s of S) { cum.push(w); w += s.split(/\s+/).length; } cum.push(w);
   // Chapters and sections. Readings saved before outlines get one from their text, saved once.
   outline = meta.outline || inferOutline(paras, meta.chapters || []);
@@ -157,11 +161,82 @@ async function openDoc(id, paras, meta, opts = {}) {
     mark(); flushPos();
   } else {
     cur = Math.min(doc.pos || 0, S.length - 1);
-    if (nat) nat.load(S, { start: cur, title: doc.title, id: doc.id, paraEnds: [...paraEnd], open: show });
+    if (nat) nat.load(SP, { start: cur, title: doc.title, id: doc.id, paraEnds: [...paraEnd], open: show });
   }
   if (show) showReader(); else showLibrary(true);
   showRate(); loadNotes();
 }
+// The text, with skipped text dimmed in place: blocks before the paragraph they precede,
+// inline bits (citations, footnote numbers) inside their sentence.
+function renderArt(paras) {
+  const blocks = new Map(), inl = new Map();
+  skips.forEach((x, k) => { const m = x.off == null ? blocks : inl; if (!m.has(x.at)) m.set(x.at, []); m.get(x.at).push(k); });
+  const blk = at => (blocks.get(at) || []).map(k => {
+    const x = skips[k], words = x.text.split(/\s+/).length;
+    const shown = x.text.length > 320 ? esc(x.text.slice(0, 280)) + `<span class="more"> … ${words} words</span>` : esc(x.text);
+    const small = x.kind === 'header' || x.kind === 'margin' || x.kind === 'linenum';
+    return `<p class="sk${small ? ' tag' : ''}" data-k="${k}" data-label="Skipped ${esc(SKIP_LABEL[x.kind] || x.kind)}">${shown}</p>`;
+  }).join('');
+  const sentence = (s, ks) => {
+    if (!ks) return esc(s);
+    let out = '', from = 0;
+    for (const k of [...ks].sort((a, b) => skips[a].off - skips[b].off)) {
+      out += esc(s.slice(from, skips[k].off)) + `<span class="sk" data-k="${k}">${esc(skips[k].text)}</span>`;
+      from = skips[k].off;
+    }
+    return out + esc(s.slice(from));
+  };
+  let i = 0, html = '';
+  for (const p of paras) {
+    html += blk(i) + '<p>' + p.map(s => { const h = `<span data-i="${i}">${sentence(s, inl.get(i))} </span>`; i++; return h; }).join('') + '</p>';
+  }
+  html += blk(i);
+  $('art').innerHTML = html;
+  $('art').classList.toggle('noskip', !prefs.showSkips);
+  spans = [...$('art').querySelectorAll('span[data-i]')];
+}
+
+// ---------- skipped text: tap to include ----------
+let skipAt = -1;
+function openSkip(k) {
+  const x = skips[k];
+  if (!x) return;
+  skipAt = k;
+  const label = SKIP_LABEL[x.kind] || x.kind;
+  const same = skips.filter(o => o.kind === x.kind).length;
+  $('skh').textContent = `Skipped ${label}`;
+  $('sktext').textContent = x.text.trim();
+  $('skall').hidden = same < 2;
+  $('skall').textContent = `Include all ${same}`;
+  $('skipsheet').hidden = false;
+}
+const closeSkip = () => { $('skipsheet').hidden = true; skipAt = -1; };
+$('skcancel').onclick = closeSkip;
+$('skipsheet').addEventListener('click', e => { if (e.target.id === 'skipsheet') closeSkip(); });
+$('skone').onclick = () => { const k = skipAt; closeSkip(); includeKeys([k]); };
+$('skall').onclick = () => { const kind = skips[skipAt] && skips[skipAt].kind; closeSkip(); includeKeys(skips.map((x, k) => x.kind === kind ? k : -1).filter(k => k >= 0)); };
+
+// Put skipped text into the reading for good: the text, positions, notes, outline and the native
+// player's sentence list all move to match.
+async function includeKeys(keys) {
+  if (!doc || !keys.length) return;
+  const was = playing;
+  if (playing) pause();
+  const r = includeSkips({ paras: docParas, skips, outline, chapters: doc.chapters || [] }, keys);
+  const id = doc.id, pos = r.shift(cur);
+  try {
+    await store.saveText(id, r.paras, r.skips);
+    for (const n of await store.notesFor(id)) { const at = r.shift(n.at); if (at !== n.at) await store.addNote({ ...n, at }); }
+    await store.patchReading(id, { n: r.n, words: r.words, outline: r.outline, chapters: r.chapters, pos, updated: Date.now() }, true);
+  } catch (e) { setStatus('Could not save: ' + e.message, true); return; }
+  const meta = { ...doc, n: r.n, words: r.words, outline: r.outline, chapters: r.chapters, pos };
+  const l = lib.find(d => d.id === id); if (l) Object.assign(l, meta);
+  doc = null;
+  await openDoc(id, r.paras, meta, { skips: r.skips, show: readerOn });
+  mark(true);
+  if (was) play();
+}
+
 function showReader() {
   readerOn = true;
   $('home').hidden = true; $('reader').hidden = false; $('player').hidden = false; $('mini').hidden = true;
@@ -182,7 +257,7 @@ function closeDoc() {
   if (!doc) return;
   stopAll(); clearSleep();
   if (nat) nat.plugin.closeReading({ id: doc.id }).catch(() => {});
-  doc = null; S = []; spans = []; outline = [];
+  doc = null; S = []; SP = []; spans = []; outline = [];
   if (readerOn) { readerOn = false; $('reader').hidden = true; $('player').hidden = true; $('home').hidden = false; }
   updateMini();
 }
@@ -272,7 +347,7 @@ function play() {
   playing = true; icon(); grabLock();
   if (nat && nat.isKokoro && natKokoro && natKokoro.status === 'loading') pnote('Preparing the Kokoro voice… The first launch measures this phone, which takes a few seconds.');
   engine().setRate(effRate());
-  engine().start(S, cur);
+  engine().start(SP, cur);
 }
 function pause() { playing = false; icon(); releaseLock(); dev.pause(); kok && kok.pause(); nat && nat.pause(); flushPos(); }
 function stopAll() { playing = false; icon(); releaseLock(); haltAll(); if (doc) flushPos(); }
@@ -282,7 +357,7 @@ function jump(i) {
   if (nat) { if (!was) nat.seek(i); } else { dev.stop(); kok && kok.stop(); }
   cur = i; mark(true);
   if (sleep && sleep.kind === 'at') { sleep.stopAt = stopFor(sleep.at); syncSleep(); }
-  if (was) { playing = true; engine().start(S, cur); }
+  if (was) { playing = true; engine().start(SP, cur); }
 }
 
 // ---------- sleep timer ----------
@@ -413,7 +488,7 @@ $('exgo').onclick = async () => {
     $('exbar').hidden = false; grabLock();
     for (let i = a; i < b; i++) {
       if (job.cancel) throw new Error('cancelled');
-      const d = await kokoroGenerate(S[i], voice, speed);
+      const d = await kokoroGenerate(SP[i], voice, speed);
       if (!enc) enc = new globalThis.lamejs.Mp3Encoder(1, d.sr, 64);
       const gap = Math.round(d.sr * (paraEnd.has(i) ? 0.45 : 0.12));
       const pcm = new Int16Array(d.audio.length + gap);
@@ -448,7 +523,7 @@ function setRate(d) {
   i = Math.max(0, Math.min(list.length - 1, i + d));
   prefs.rate = list[i]; savePrefs(); showRate();
   engine().setRate(effRate());
-  if (playing) engine().start(S, cur);
+  if (playing) engine().start(SP, cur);
   if (d > 0 && prefs.rate >= engine().maxRate && engine().maxRate < 3) pnote('Kokoro tops out at 2×. Pick a device voice to go faster.');
 }
 $('rdown').onclick = () => setRate(-1);
@@ -635,6 +710,8 @@ $('notebtn').onclick = () => openNote(cur, true);
 let lastTap = { i: -1, t: 0 };
 $('art').addEventListener('click', e => {
   if (Date.now() < noClick) return;
+  const sk = e.target.closest('.sk');
+  if (sk) { openSkip(+sk.dataset.k); return; }
   const s = e.target.closest('span[data-i]'); if (!s) return;
   const i = +s.dataset.i, now = Date.now();
   if (lastTap.i === i && now - lastTap.t < 400) {
@@ -800,6 +877,8 @@ if (IS_EXT) {
 
 // ---------- start ----------
 for (const [k, v] of Object.entries(DEFAULT_CLEANUP)) { const id = 'o' + k[0].toUpperCase() + k.slice(1); if ($(id)) $(id).checked = v; }
+$('oShowskip').checked = prefs.showSkips;
+$('oShowskip').onchange = () => { prefs.showSkips = $('oShowskip').checked; savePrefs(); $('art').classList.toggle('noskip', !prefs.showSkips); };
 setFs(0); buildVoices(); refresh();
 if (!IS_EXT && !NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 
@@ -861,13 +940,8 @@ async function importUrl(url, title) {
   setStatus('Getting the page…');
   const page = await nat.plugin.fetchPage({ url });
   if (page.path) return importNativeFile(page.path, page.name);
-  await loadScript('Readability.js');
-  const d = new DOMParser().parseFromString(page.html, 'text/html');
-  const base = d.createElement('base'); base.href = page.url || url; d.head && d.head.prepend(base);
-  let art = null;
-  try { art = new Readability(d.cloneNode(true)).parse(); } catch {}
-  const ps = art && art.content ? htmlParas(art.content) : htmlParas(d);
-  await addReading((art && art.title) || title || d.title || '', finishParas(ps, cleanup()), 'link', page.url || url);
+  const r = await readPage(page.html, page.url || url, cleanup(), title);
+  await addReading(r.title, r.paras, 'link', page.url || url);
 }
 if (nat) {
   // Launch: shared items win (the newest opens); otherwise reopen where you were.

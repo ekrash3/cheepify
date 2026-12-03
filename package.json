@@ -10,10 +10,14 @@
     "build:ext": "node scripts/build-extension.mjs",
     "ios": "sh scripts/fetch-kokoro-model.sh && npm run sync:ios && cap open ios",
     "sync:ios": "cp node_modules/@capacitor/core/dist/capacitor.js app/vendor/capacitor.js && cap sync ios",
-    "fetch:kokoro": "sh scripts/fetch-kokoro-model.sh"
+    "fetch:kokoro": "sh scripts/fetch-kokoro-model.sh",
+    "test": "node --test tests/*.test.mjs",
+    "check": "node scripts/check.mjs",
+    "corpus": "node scripts/corpus.mjs"
   },
   "devDependencies": {
-    "@capacitor/cli": "^9.0.0"
+    "@capacitor/cli": "^9.0.0",
+    "puppeteer-core": "^24.43.1"
   },
   "dependencies": {
     "@capacitor/app": "^9.0.2",

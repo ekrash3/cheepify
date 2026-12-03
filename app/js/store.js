@@ -38,13 +38,21 @@ export async function listReadings() {
   const all = await tx('readings', 'readonly', s => done(s.getAll()));
   return all.sort((a, b) => (b.updated || 0) - (a.updated || 0));
 }
-export async function addReading(meta, paras) {
-  await tx(['readings', 'texts'], 'readwrite', (r, t) => { r.put(meta); t.put({ id: meta.id, paras }); });
+export async function addReading(meta, paras, skips = []) {
+  await tx(['readings', 'texts'], 'readwrite', (r, t) => { r.put(meta); t.put({ id: meta.id, paras, skips }); });
   changed();
 }
 export async function getText(id) {
   const row = await tx('texts', 'readonly', s => done(s.get(id)));
   return row ? row.paras : [];
+}
+// The text plus its skipped text (readings saved before skips have none).
+export async function getTextRow(id) {
+  const row = await tx('texts', 'readonly', s => done(s.get(id)));
+  return { paras: row ? row.paras : [], skips: (row && row.skips) || [] };
+}
+export async function saveText(id, paras, skips) {
+  await tx('texts', 'readwrite', s => { s.put({ id, paras, skips }); });
 }
 export async function patchReading(id, fields, quiet) {
   await tx('readings', 'readwrite', async s => {
