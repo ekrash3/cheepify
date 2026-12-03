@@ -23,7 +23,12 @@ npm run build:ext    # Chrome extension -> dist/extension/ and dist/cheepify-ext
 npm run ios          # fetch the Kokoro model if missing, copy the web app into iOS, open Xcode
 npm run sync:ios     # after any change in app/, before building in Xcode
 npm run fetch:kokoro # (re)download the bundled Kokoro model (gitignored)
+npm test             # unit tests (layout, cleanup, skipped text, normalization)
+npm run check        # headless page checks (installed Chrome, synthetic fixtures)
+npm run corpus       # The maintainer's real readings, outside git: ../local/cheepify-corpus (see README)
 ```
+
+Device build from the command line: `xcodebuild -project ios/App/App.xcodeproj -scheme App -destination 'generic/platform=iOS' -allowProvisioningUpdates build` (default DerivedData; a /tmp DerivedData breaks SwiftPM).
 
 Install on the maintainer's iPhone: open Xcode, pick the phone as the run destination, press Run (wireless works). Free Personal Team, so each install lasts 7 days; the maintainer re-runs weekly. Bundle ids: `com.ekrash.cheepify` and `com.ekrash.cheepify.share`; App Group `group.com.ekrash.cheepify`.
 
@@ -32,7 +37,7 @@ Install on the maintainer's iPhone: open Xcode, pick the phone as the run destin
 - **Lead with a plan and ask before big or irreversible steps** (the maintainer's standing preference). Never flip the repo public, enable Pages or merge to `main` without his go-ahead.
 - **Never use em dashes or en dashes in prose written for the maintainer** (READMEs, summaries, commit bodies). Use hyphens or rewrite.
 - **The native side owns playback on iPhone.** JS hands the plugin the whole sentence queue; don't move sentence sequencing back into JS (it freezes when the phone locks).
-- **Keep web, extension and iPhone working together.** After changes in `app/`: run the headless page checks, `npm run build:ext`, and a device build (`xcodebuild` for generic iOS device) when touching `ios/`.
+- **Keep web, extension and iPhone working together.** After changes in `app/`: `npm test`, `npm run check`, `npm run build:ext`, and `npm run sync:ios` plus a device build. After cleanup or importer changes, run `npm run corpus` and review the diff before accepting it with `--update`.
 - **Don't commit** the Kokoro model (`ios/App/App/kokoro/`), `dist/`, or the maintainer's real readings (copyrighted). Test fixtures stay small and synthetic.
 - **Say what is untested on a real phone.** Lock-screen behavior, memory and Kokoro speed can only be confirmed on the device; end each round with a short phone test list and update the testing issue.
 - **Pinned on purpose:** sherpa-onnx 1.13.8 (see learnings). Don't upgrade without re-running the word-dropping test.

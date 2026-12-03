@@ -43,6 +43,19 @@ Newest context first within each section. Dates are when the thing was learned o
 - **PDF paragraphs are rebuilt from line gaps** (more than 1.45 times the median) and short last lines.
 - **Still open:** two-column reading order, footnotes and captions, tables, line numbers (issues #10 to #14). Plan to build a test corpus from real readings.
 
+## Reading quality (2026-12-03 round)
+
+- **pdf.js stream order is not reading order.** Many PDFs write columns in order, some row by row across the page, and running footers can land mid-page in stream order. Order lines by geometry instead, and find headers and footers by position (top two and bottom two lines), not by reading order.
+- **Coursepack PDFs from business-school publishers are often OCR scans.** Word-level items, a horizontal scale that varies per word, body line heights that wander between 9 and 11 points, and "-" vs "~" in repeated footers. Compare headers by letters only, use the median height of a whole run, and don't trust single-line font sizes for headings (require them to be shorter than a full line).
+- **Gutter detection needs care.** Justified OCR text has word gaps that look like table cells or gutters; real columns have text-like lines on both sides that sit side by side vertically. Content under a two-column region is full width only if two or more rows pair up across the gutter (a table), not because a footer sits on the right. Porter's article has a three-column page, so the search is recursive.
+- **Tables:** prose with wide gaps passes a "3+ cells" test. Require cells to line up down the run, or rows of numbers.
+- **The footnote-number cleanup ate decimals** ("35.4" became "35.", "1,234" became "1,"). A glued footnote number follows a letter (optionally with punctuation), never a digit; "1,234.12" is left alone as possibly a decimal.
+- **Stopping at "References" cut whole books** (an EPUB's Notes chapter came before Appendices). Skip a references section only up to the next chapter.
+- **Readability drops the References heading and every class name** on Wikipedia, so references are caught as a run of bibliography-like entries instead.
+- **Skipped text is data, not deletion.** It keeps cleanup honest (you can see what it did) and lets one bad rule be undone with a tap. Inline skips use a private-use placeholder character through sentence splitting, then become offsets.
+- **Normalize only what's spoken.** The reader keeps the original text; `SP` goes to engines. Kokoro's disk cache is keyed by text, so changed spoken text never plays stale audio.
+- **SwiftPM breaks with DerivedData under /tmp** (the /private/tmp symlink check on onnxruntime's xcframework). Use the default DerivedData for command-line device builds.
+
 ## Process notes
 
 - **The maintainer works across this chat (planning) and Claude Code on his Mac (building).** Plans go in `docs/*.md` and issues; Claude Code builds from them and reports a phone test list.

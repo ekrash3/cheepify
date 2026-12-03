@@ -13,7 +13,9 @@ Everything stays on your device. There are no accounts, no servers and no tracki
 ## Features
 
 - **Formats:** PDF, Word (.docx), EPUB, HTML, Markdown and plain text, or paste any amount of text.
-- **Cleanup for academic readings:** skips in-text citations like (Smith, 2019) and [12], footnote numbers, repeated PDF headers, footers and page numbers, and stops at References. Each one can be turned off.
+- **Cleanup for academic readings:** reads two- and three-column PDFs column by column, and skips in-text citations like (Smith, 2019) and [12], footnote numbers, footnotes, figure and table captions, tables, chart text, line numbers, equations, repeated headers, footers and page numbers, sideways margin text, and References or Notes sections. Each one can be turned off in Cleanup options.
+- **Skipped text stays visible:** it's shown dimmed in the reader and isn't read aloud. Tap it to include it (or every one like it) from then on, or hide skipped text entirely.
+- **Reads numbers the way people say them:** years, ranges, money, percentages, units, dates, times, abbreviations like "et al." and "e.g.", and Roman numerals like "Chapter IV", for every voice.
 - **Voices:**
   - Every voice your device and browser offer, best ones first and grouped by language.
   - Optional **Kokoro** natural voices that run on your device (web app only). They download once (about 90 MB) when you switch them on.
@@ -98,13 +100,24 @@ There's no build step for the web app. It's plain HTML, CSS and ES modules.
 ```bash
 npm run dev          # serves app/ at http://localhost:5173
 npm run build:ext    # builds dist/extension/ and dist/cheepify-extension-<version>.zip
+npm test             # unit tests (node --test): layout, cleanup, skipped text, normalization
+npm run check        # headless Chrome page checks with the synthetic fixtures in tests/fixtures/
+npm run corpus       # import real readings kept outside git and diff the report (see below)
 ```
+
+The page checks and the corpus use the Chrome installed on your machine (`CHROME_PATH` to override).
+
+### Test corpus
+
+Real readings are copyrighted, so they stay out of git. `npm run corpus` imports every file in `../local/cheepify-corpus/inputs/` (or `$CHEEPIFY_CORPUS/inputs/`) with the app's own importers and writes one report per reading to `actual/`: the outline, the text one sentence per line in reading order, what was skipped (marked ⊘) and how sentences are spoken where that differs. It compares each report with `expected/` and prints what changed. `--diff <name>` shows the diff, `--update` accepts the current reports, `--only <name>` runs some of them. A web page saved as HTML can have its original URL set in `inputs/corpus.json`.
 
 ```
 app/                 the web app (deployed to GitHub Pages as-is)
   index.html, styles.css, manifest.webmanifest, sw.js
   js/main.js         UI, reader, library, notes
-  js/text.js         cleanup and sentence splitting
+  js/text.js         cleanup, skipped text, sentence splitting, outlines
+  js/pdf-layout.js   PDF page layout: columns, reading order, footnotes, captions, tables
+  js/speak.js        text normalization before speaking
   js/importers.js    PDF, Word, EPUB, HTML and text import
   js/store.js        IndexedDB library, notes, backup
   js/speech.js       device voices and the Kokoro engine
@@ -114,7 +127,8 @@ app/                 the web app (deployed to GitHub Pages as-is)
 extension/           manifest.json and background.js for the Chrome extension
 ios/                 the iPhone app (Capacitor). CheepifySpeech.swift is the native player
 capacitor.config.json
-scripts/             build-extension.mjs
+scripts/             build-extension.mjs, check.mjs (page checks), corpus.mjs (test corpus)
+tests/               unit tests and small synthetic fixtures
 ```
 
 When you change files in `app/`, bump `VERSION` in `app/sw.js` so installed copies update.

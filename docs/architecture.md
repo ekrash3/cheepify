@@ -1,6 +1,6 @@
 # Cheepify architecture
 
-Status as of 2026-12-03 (branch `ios-app`, commit 33df447).
+Status as of 2026-12-03 (branch `ios-app`, reading-quality round: issues #6, #10, #11, #12, #14, #15).
 
 ## One codebase, three shells
 
@@ -18,16 +18,20 @@ The UI, library, importers, cleanup, notes, folders and sleep timer are all the 
 | Module | Job |
 |---|---|
 | `main.js` | UI: library, folders, reader, notes, Notebook-to-be, sleep timer, MP3 export, mini player, shell detection (web, extension, native). |
-| `text.js` | Cleanup (citations, footnote numbers, URLs, references section), sentence splitting (`Intl.Segmenter`, long sentences split at ; or ,), heading and chapter markers, outline building and inference. |
-| `importers.js` | PDF (pdf.js: line rebuild by y-position, repeated header and footer removal, larger-font headings, bookmarks), Word (mammoth to HTML for headings), EPUB (JSZip: container, OPF spine, nav or NCX table of contents), HTML, text. Vendored libraries load on demand from `app/vendor/`. |
-| `store.js` | IndexedDB: `readings` (metadata), `texts` (sentences), `notes`, `kv` (folders). BroadcastChannel keeps tabs and the extension panel in sync. Backup and restore as one JSON file. |
+| `text.js` | Cleanup (citations, footnote numbers, URLs), skipped text (blocks and inline bits, the references or notes section up to the next chapter, heading-free bibliography runs), sentence splitting (`Intl.Segmenter`, long sentences split at ; or ,), heading and chapter markers, outline building and inference, `includeSkips` (put skipped text back and shift positions). |
+| `pdf-layout.js` | Pure functions (unit-tested): text items to lines in reading order. Columns are found recursively from a gutter that text sits on both sides of and almost nothing crosses; full-width lines split the page into bands, each read left column then right. Rotated text and margin line numbers are set aside. `classifyLines` marks footnotes, captions, tables (aligned cells or number rows), equations and chart text. |
+| `speak.js` | `speakable(text)`: numbers, years, decades, ranges, ordinals, percentages, money, units, dates, times, abbreviations, Roman numerals after numbering words. Applied to every voice; the reader shows the original. |
+| `importers.js` | PDF (pdf.js items to `pdf-layout.js`; repeated headers and footers found among each page's two highest and two lowest lines by letters only; larger-font headings that don't run full width; bookmarks; paragraphs rebuilt from line gaps and continued across columns, pages and skipped blocks), web pages (`readPage`: Readability, used by the iPhone app and the corpus), Word (mammoth to HTML for headings), EPUB (JSZip: container, OPF spine, nav or NCX table of contents), HTML, text. Vendored libraries load on demand from `app/vendor/`. |
+| `store.js` | IndexedDB: `readings` (metadata), `texts` (sentences and skipped text), `notes`, `kv` (folders). BroadcastChannel keeps tabs and the extension panel in sync. Backup and restore as one JSON file. |
 | `speech.js` | Speech engines behind one interface: `start(S, i)`, `pause()`, `stop()`, `setRate()`, `setVoice()`, with hooks `onSentence(i)` (return `false` to stop, used by the sleep timer), `onEnd`, `onError`, `onBusy`. Engines: device (Web Speech, one utterance per sentence), web Kokoro (kokoro-js in a module worker, AudioContext playback, look-ahead cache), native (forwards to the iOS plugin). |
 | `kokoro-worker.js` | Loads kokoro-js from jsDelivr and the model from Hugging Face (about 90 MB, cached by the browser); web app only. |
 
 ### Data model
 
 - Reading metadata: `{ id, title, folder, n (sentences), words, chapters, outline, pos, notes (count), updated, source, url }`.
-- Text: `paras`, an array of paragraphs, each an array of sentences. The sentence index is the universal position: highlighting, saved position, notes, sleep stops, export ranges and native playback all use it.
+- Text: `paras`, an array of paragraphs, each an array of sentences, plus `skips`. The sentence index is the universal position: highlighting, saved position, notes, sleep stops, export ranges and native playback all use it.
+- Skipped text: `{ at, kind, text }` for a block shown before sentence `at` (footnote, caption, figure, table, equation, linenum, header, margin, references), or `{ at, off, kind, text }` for an inline bit at character `off` of sentence `at` (cite, footnum). Skipped text never gets a sentence index, so playback and native never see it. Including it (`includeSkips`) inserts the sentences and shifts notes, the saved position, the outline and chapters; the native player is reloaded. Each kind maps to a Cleanup option (`SKIP_OPTION`); with the option off, importers' skipped blocks are read as ordinary text.
+- Spoken text: `main.js` keeps `S` (as shown) and `SP = S.map(speakable)`; every engine and export gets `SP`.
 - Outline: `[{ title, level, sentence }]` from the source's own structure when present, otherwise inferred (heading-like lines, "Chapter N"). Sections and chapters for the sleep timer and "This chapter" export come from it.
 - Note: `{ id, readingId, at (sentence), quote, text, created }`, exported as Markdown.
 
@@ -65,6 +69,12 @@ Manifest V3. The side panel is the web app's `index.html`. `background.js` adds 
 - **Share Extension** (`CheepifyShare`): accepts web URLs, text, and PDF, EPUB, Word, text, Markdown and HTML files, including file URLs (how Messages shares PDFs) and untyped data checked by its first bytes. It writes them to an App Group inbox; the app's `CheepifyImport` plugin (`takeInbox`, event `inbox`) moves them in on launch or foreground and opens the newest.
 - **Document types:** "Open in Cheepify" for the same file types.
 - **Web pages:** `fetchPage` fetches natively (no CORS in the app); Readability.js extracts the article in the web view.
+
+## Tests
+
+- `npm test`: unit tests with `node --test` for `pdf-layout.js`, `text.js` (skips, cleanup, `includeSkips`) and `speak.js`. No DOM needed.
+- `npm run check`: headless Chrome (puppeteer-core with the installed Chrome) opens the web app, imports `tests/fixtures/two-column.pdf` (generated by `tests/fixtures/make-pdf.mjs`, synthetic) and `sample.html`, and checks reading order, skipped blocks, include and its persistence, the hide toggle, and that the device voice gets normalized text.
+- `npm run corpus`: the maintainer's real readings, outside git in `../local/cheepify-corpus/` (`inputs/`, `actual/`, `expected/`, plus `history/` snapshots per step). Reports are diffable text; see the README.
 
 ## Build and deploy
 
