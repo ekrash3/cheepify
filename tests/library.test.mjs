@@ -64,8 +64,8 @@ test('a reading added on one device shows up on the other, with notes', async ()
   const ra = await a.scan();
   assert.equal(ra.written, 1);
   const dir = A.readings.get('r1').dir;
-  assert.equal(dir, 'what-is-strategy-r1');
-  for (const f of ['reading.json', 'state.json', 'notes.json', 'notes.md']) assert.ok(fs.files.has(`Readings/${dir}/${f}`), f);
+  assert.equal(dir, 'What Is Strategy');
+  for (const f of ['reading.json', 'state.json', 'notes.json', 'notes.md']) assert.ok(fs.files.has(`${dir}/${f}`), f);
   assert.ok(fs.files.has('library.json') && fs.files.has('README.txt'));
 
   const rb = await b.scan();
@@ -118,7 +118,7 @@ test('an empty or unavailable folder never wipes the local library', async () =>
   const { fs, A, a } = devices();
   await A.addReading(meta('r1'), paras, []);
   await a.scan();
-  for (const k of [...fs.files.keys()]) if (k.startsWith('Readings/')) fs.files.delete(k);
+  for (const k of [...fs.files.keys()]) if (k.startsWith('What Is Strategy/')) fs.files.delete(k);
   const r = await a.scan();
   assert.equal(r.removed, 0);
   assert.ok(A.readings.has('r1'));
@@ -129,7 +129,7 @@ test('a file dropped into the folder becomes a reading, and moves into its folde
   const S = fakeStore();
   const seen = [];
   const lib = createLibrary(fs, S, {
-    importDoc: async (name, bytes) => { seen.push([name, bytes.length]); await S.addReading(meta('d1', { title: 'Beleza Natural' }), paras, []); return 'd1'; },
+    importDoc: async (name, bytes, folder) => { seen.push([name, bytes.length]); await S.addReading(meta('d1', { title: 'Beleza Natural', folder }), paras, []); return 'd1'; },
   });
   await fs.writeBytes('beleza.pdf', new Uint8Array([37, 80, 68, 70]));
   await fs.writeText('notes-to-self.rtf', 'ignored');
@@ -137,7 +137,7 @@ test('a file dropped into the folder becomes a reading, and moves into its folde
   assert.equal(r.imported, 1);
   assert.deepEqual(seen, [['beleza.pdf', 4]]);
   assert.ok(!fs.files.has('beleza.pdf'));
-  assert.ok(fs.files.has('Readings/beleza-natural-d1/original.pdf'));
+  assert.ok(fs.files.has('Beleza Natural/original.pdf'));
   assert.ok(fs.files.has('notes-to-self.rtf'));
   assert.equal((await lib.scan()).imported, 0);
 });
@@ -152,4 +152,66 @@ test('folders list: the newer change wins', async () => {
   await b.mirror.folders();
   await a.scan();
   assert.deepEqual(await A.getFolders(), ['Strategy', 'Ops']);
+});
+
+test('folders are directories: moving in the app moves the reading folder, and the other device follows', async () => {
+  const { fs, A, B, a, b } = devices();
+  await A.addReading(meta('r1'), paras, []);
+  await a.scan(); await b.scan();
+  await B.patchReading('r1', { folder: 'Strategy', st: 9e12 });
+  await b.mirror.state('r1', true);
+  assert.ok(fs.files.has('Strategy/What Is Strategy/reading.json'), [...fs.files.keys()].join(' '));
+  assert.ok(![...fs.files.keys()].some(k => k.startsWith('What Is Strategy/')));
+  await a.scan();
+  assert.equal(A.readings.get('r1').folder, 'Strategy');
+  assert.equal(A.readings.get('r1').dir, 'Strategy/What Is Strategy');
+  assert.deepEqual(await A.getFolders(), ['Strategy']);
+});
+
+test('a folder made in Finder shows up, and a file dropped into it is filed there', async () => {
+  const fs = memoryFs();
+  const S = fakeStore();
+  const lib = createLibrary(fs, S, {
+    importDoc: async (name, bytes, folder) => { await S.addReading(meta('d2', { title: 'Netflix in 2011', folder }), paras, []); return 'd2'; },
+  });
+  await lib.scan();
+  await fs.writeBytes('Strategy/14 - Netflix.pdf', new Uint8Array([1, 2]));
+  const r = await lib.scan();
+  assert.equal(r.imported, 1);
+  assert.equal(S.readings.get('d2').folder, 'Strategy');
+  assert.ok(fs.files.has('Strategy/Netflix in 2011/original.pdf'));
+  assert.ok(!fs.files.has('Strategy/14 - Netflix.pdf'));
+  assert.deepEqual(await S.getFolders(), ['Strategy']);
+});
+
+test('a folder removed in the app loses its empty directory and stays removed', async () => {
+  const { fs, A, a } = devices();
+  await A.addReading(meta('r1', { folder: 'Old' }), paras, []);
+  await A.setFolders(['Old'], 5);
+  await a.scan();
+  assert.ok(fs.files.has('Old/What Is Strategy/reading.json'));
+  await A.patchReading('r1', { folder: '', st: 9e12 });
+  a.mirror.state('r1');            // debounced, like the app
+  await A.setFolders([], 9e12);
+  await a.mirror.folders();
+  assert.ok(fs.files.has('What Is Strategy/reading.json'), [...fs.files.keys()].join(' '));
+  assert.ok(![...fs.files.keys()].some(k => k.startsWith('Old/')));
+  await a.scan();
+  assert.deepEqual(await A.getFolders(), []);
+});
+
+test('format 1 libraries (everything in Readings/) move into folders', async () => {
+  const fs = memoryFs();
+  await fs.writeText('library.json', JSON.stringify({ format: 1, id: 'L', folders: ['Strategy'], foldersT: 1 }));
+  await fs.writeText('Readings/porter-r1/reading.json', JSON.stringify({ format: 1, id: 'r1', title: 'Porter', paras, skips: [] }));
+  await fs.writeText('Readings/porter-r1/state.json', JSON.stringify({ pos: 1, folder: 'Strategy', title: 'Porter', st: 3 }));
+  await fs.writeText('Readings/loose-r2/reading.json', JSON.stringify({ format: 1, id: 'r2', title: 'Loose', paras, skips: [] }));
+  const S = fakeStore();
+  const r = await createLibrary(fs, S).scan();
+  assert.equal(r.added, 2);
+  assert.ok(fs.files.has('Strategy/Porter/reading.json') && fs.files.has('Loose/reading.json'));
+  assert.ok(![...fs.files.keys()].some(k => k.startsWith('Readings/')));
+  assert.equal(JSON.parse(fs.files.get('library.json')).format, 2);
+  assert.equal(S.readings.get('r1').folder, 'Strategy');
+  assert.equal(S.readings.get('r1').pos, 1);
 });

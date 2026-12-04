@@ -183,6 +183,23 @@ extension CheepifySpeech {
         }
     }
 
+    /// Moves a file or directory to { to }, creating its parent; used when a reading changes folder.
+    @objc func libMove(_ call: CAPPluginCall) {
+        let from = call.getString("from") ?? "", to = call.getString("to") ?? ""
+        guard !from.split(separator: "/").isEmpty, !to.split(separator: "/").isEmpty else { call.reject("Bad move."); return }
+        LibraryFolder.with(call) { root in
+            let a = try LibraryFolder.url(root, from), b = try LibraryFolder.url(root, to)
+            let fm = FileManager.default
+            try fm.createDirectory(at: b.deletingLastPathComponent(), withIntermediateDirectories: true)
+            var err: NSError?, inner: Error?
+            NSFileCoordinator().coordinate(writingItemAt: a, options: .forMoving, writingItemAt: b, options: .forReplacing, error: &err) { ua, ub in
+                do { try fm.moveItem(at: ua, to: ub) } catch { inner = error }
+            }
+            if let e = err ?? inner as NSError? { throw e }
+            return [:]
+        }
+    }
+
     @objc func libRemove(_ call: CAPPluginCall) {
         let path = call.getString("path") ?? ""
         guard !path.split(separator: "/").isEmpty else { call.reject("Won't remove the library folder itself."); return }

@@ -146,3 +146,6 @@ article p.sk.tag{font-size:11px;margin:.3em 0;white-space:nowrap;overflow:hidden
 article p.sk.tag::before{display:inline;content:attr(data-label) " · "}
 article.noskip .sk{display:none}
 .sin .sktext{white-space:pre-line;font-style:normal;max-height:40vh}
+
+/* pull to sync */
+.ptr{position:fixed;top:calc(env(safe-area-inset-top) + 8px);left:50%;transform:translate(-50%,-50px);opacity:0;z-index:20;padding:6px 14px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--mute);font-size:14px;pointer-events:none;transition:opacity .2s}

@@ -43,19 +43,22 @@ Optional. The folder is the source of truth for readings in it; IndexedDB stays 
 
 ```
 <picked folder>/Cheepify/         (or the picked folder itself if it is named Cheepify or already holds a library)
-  library.json                    { format, id, folders, foldersT }
+  library.json                    { format: 2, id, folders, foldersT }
   README.txt
-  <dropped files>                 PDF, EPUB, Word, HTML, text: imported on the next sync, then moved into their reading
-  Readings/<slug>-<id>/
-    reading.json                  text, skips, outline, chapters (written at import and when the text changes)
-    state.json                    pos, folder, title, updated, st, device (small, written after changes)
-    notes.json                    notes plus 30-day deletion tombstones
-    notes.md                      the same notes, readable
-    original.<ext>                the imported file
+  Strategy/                       a Cheepify folder = a directory (made in the app or in Finder)
+    What Is Strategy (Porter)/    a reading = a directory holding reading.json
+      reading.json                text, skips, outline, chapters (written at import and when the text changes)
+      state.json                  pos, title, updated, st, device (small, written after changes)
+      notes.json                  notes plus 30-day deletion tombstones
+      notes.md                    the same notes, readable
+      original.<ext>              the imported file
+    <dropped file>.pdf            imported into Strategy on the next sync, then moved into its reading
+  <reading>/                      readings in no folder sit at the top level
 ```
 
 - **When it syncs:** on launch, when the app or tab comes back to the front, after Sync now. Local changes are written as they happen (position after 1.5 s, and at once when the app goes to the background).
-- **Conflicts:** position, folder and title follow the newer `st`. Notes merge by id (newer `t` wins) minus tombstones. The folders list follows the newer `foldersT`, and a folder first seen on a reading is added.
+- **Folders are directories.** Where a reading sits is its folder: moving it in the app moves its directory (`libMove` on iPhone, copy and remove in the browser), and moving it in Finder moves it in the app. A directory made in Finder becomes a folder; a folder removed in the app loses its directory once empty. Format 1 libraries (everything under `Readings/`) are moved into this layout on the first sync.
+- **Conflicts:** position and title follow the newer `st`. Notes merge by id (newer `t` wins) minus tombstones. The folders list follows the newer `foldersT`, and a folder first seen on a reading is added.
 - **Rescan cost:** known readings read only `state.json` and `notes.json`; `reading.json` is read once per new reading.
 - **Deletes:** a linked reading whose folder is gone is removed locally, except when the listing has no readings at all (folder unavailable), which never wipes the library.
 - Readings already on the device when a folder is chosen are written into it (the plan's "Move my readings there"). "This device only" disconnects and keeps both copies.
@@ -97,7 +100,7 @@ Manifest V3. The side panel is the web app's `index.html`. `background.js` adds 
 
 ### Library folder (`CheepifyLibrary.swift`)
 
-Extension methods on `CheepifySpeech`: `libChoose` (`UIDocumentPickerViewController` for a folder, saves a security-scoped bookmark), `libInfo`, `libForget`, `libList`, `libRead` (text or base64), `libWrite`, `libRemove`. Paths are relative to the bookmarked folder and can't climb out of it. Reads, writes and deletes go through `NSFileCoordinator`; iCloud placeholders (`.name.icloud`) are listed under their real name and downloaded on read. iCloud Drive through the Files picker needs no iCloud entitlement, so it works on the free Personal Team.
+Extension methods on `CheepifySpeech`: `libChoose` (`UIDocumentPickerViewController` for a folder, saves a security-scoped bookmark), `libInfo`, `libForget`, `libList`, `libRead` (text or base64), `libWrite`, `libRemove`, `libMove`. Paths are relative to the bookmarked folder and can't climb out of it. Reads, writes and deletes go through `NSFileCoordinator`; iCloud placeholders (`.name.icloud`) are listed under their real name and downloaded on read. iCloud Drive through the Files picker needs no iCloud entitlement, so it works on the free Personal Team.
 
 ## Tests
 

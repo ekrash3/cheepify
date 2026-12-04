@@ -117,29 +117,32 @@ await check('library folder: saves readings, imports a dropped file, follows ano
   });
   await page.reload();
   await page.waitForFunction(() => /Synced/.test(document.getElementById('libnote').textContent), { timeout: 20000 });
-  const files = await page.evaluate(async () => {
-    const lib = await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify');
+  // Every file under the library, as paths.
+  const tree = () => page.evaluate(async () => {
     const out = [];
-    for await (const [n, h] of lib.entries()) out.push(n);
-    const R = await lib.getDirectoryHandle('Readings');
-    for await (const [d, h] of R.entries()) for await (const [f] of h.entries()) out.push(d + '/' + f);
+    const walk = async (h, pre) => { for await (const [n, c] of h.entries()) { if (c.kind === 'directory') await walk(c, pre + n + '/'); else out.push(pre + n); } };
+    await walk(await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify'), '');
     return out.sort();
   });
+  const files = await tree();
   const titles = await page.$$eval('#lib [data-id]', l => l.length);
   assert.ok(files.includes('library.json') && files.includes('README.txt'), JSON.stringify(files));
   assert.ok(!files.includes('dropped-note.txt'), 'dropped file not moved: ' + JSON.stringify(files));
-  assert.ok(files.some(f => /^dropped-note-.*\/original\.txt$/.test(f)), JSON.stringify(files));
+  assert.ok(files.includes('dropped-note/original.txt'), JSON.stringify(files));
   assert.equal(files.filter(f => f.endsWith('/reading.json')).length, titles);
   assert.ok(files.filter(f => f.endsWith('/notes.md')).length === titles);
 
-  // Another device moves the dropped reading to a folder and reads to sentence 1.
+  // Another device reads to sentence 1, and in Finder the reading is dragged into a new folder.
   await page.evaluate(async () => {
-    const R = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify')).getDirectoryHandle('Readings');
-    for await (const [d, h] of R.entries()) if (d.startsWith('dropped-note-')) {
-      const st = JSON.parse(await (await (await h.getFileHandle('state.json')).getFile()).text());
-      const w = await (await h.getFileHandle('state.json')).createWritable();
-      await w.write(JSON.stringify({ ...st, pos: 1, folder: 'From my phone', st: Date.now() + 1e6, device: 'iPhone' })); await w.close();
+    const lib = await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify');
+    const src = await lib.getDirectoryHandle('dropped-note');
+    const dst = await (await lib.getDirectoryHandle('From my phone', { create: true })).getDirectoryHandle('dropped-note', { create: true });
+    for await (const [n, h] of src.entries()) {
+      let text = await (await h.getFile()).text();
+      if (n === 'state.json') text = JSON.stringify({ ...JSON.parse(text), pos: 1, st: Date.now() + 1e6, device: 'iPhone' });
+      const w = await (await dst.getFileHandle(n, { create: true })).createWritable(); await w.write(text); await w.close();
     }
+    await lib.removeEntry('dropped-note', { recursive: true });
   });
   await page.$eval('#libnote', e => { e.textContent = ''; });
   await page.$eval('#libsync', e => e.click()); // inside the closed Settings panel
@@ -151,6 +154,14 @@ await check('library folder: saves readings, imports a dropped file, follows ano
     return all.find(d => d.title.startsWith('dropped-note'));
   });
   assert.equal(row.pos, 1); assert.equal(row.folder, 'From my phone');
+  assert.ok(await page.$$eval('#chips .chip', c => c.some(x => x.textContent.startsWith('From my phone'))), 'folder chip missing');
+
+  // Moving it back to no folder in the app moves its directory back to the top level.
+  await page.evaluate(id => { const s = document.querySelector(`[data-mv="${id}"]`); s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true })); }, row.id);
+  await page.waitForFunction(async () => {
+    const lib = await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify');
+    try { await lib.getDirectoryHandle('dropped-note'); return true; } catch { return false; }
+  }, { timeout: 10000 });
 });
 
 await check('no page errors', async () => { assert.deepEqual(errors, []); });

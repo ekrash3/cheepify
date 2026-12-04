@@ -40,6 +40,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         CAPPluginMethod(name: "libRead", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "libWrite", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "libRemove", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "libMove", returnType: CAPPluginReturnPromise),
     ]
 
     // Queue

@@ -116,10 +116,11 @@ $('lib').addEventListener('change', e => { const s = e.target.closest('[data-mv]
 
 // opts.original: { name, bytes } of the imported file, kept in the library folder.
 // opts.open: false adds it without opening it (files dropped into the library folder).
+// opts.folder: the Cheepify folder to file it in (default: the "Add to" choice).
 async function addReading(title, paras, source, url, opts = {}) {
   if (!paras.length) { setStatus('No readable text found.', true); return; }
   const r = toReading(title, paras);
-  const meta = { id: store.newId(), title: r.title, folder: $('addto').value, n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '' };
+  const meta = { id: store.newId(), title: r.title, folder: opts.folder ?? $('addto').value, n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '' };
   try { await store.addReading(meta, r.paras, r.skips); } catch (e) { setStatus('Could not save: ' + e.message, true); return; }
   if (opts.original && library) library.mirror.original(meta.id, opts.original.name, opts.original.bytes);
   setStatus('');
@@ -978,9 +979,9 @@ function libUi(note, err) {
   $('libsync').hidden = !library; $('liboff').hidden = !library;
 }
 // A dropped file: read it like an import, without opening it.
-async function importDoc(name, bytes) {
+async function importDoc(name, bytes, folder) {
   const r = await readFile(new File([bytes], name), cleanup(), () => {});
-  return addReading(r.title, r.paras, 'file', '', { open: false });
+  return addReading(r.title, r.paras, 'file', '', { open: false, folder: folder || '' });
 }
 // Pick the library inside what was chosen: the folder itself if it is one already (or is named
 // Cheepify), otherwise a Cheepify folder inside it, so choosing "iCloud Drive" doesn't litter it.
@@ -1064,6 +1065,34 @@ $('liboff').onclick = async () => {
 };
 if (!NATIVE) document.addEventListener('visibilitychange', () => { if (!document.hidden) syncLibrary(); else if (library) library.flush(); });
 startLibrary();
+
+// Pull down on the library to sync: shared items (iPhone) and the library folder.
+{
+  const H = $('home'), P = $('ptr');
+  let y0 = null, dy = 0, busy = false;
+  const atTop = () => (document.scrollingElement || document.documentElement).scrollTop <= 0;
+  const show = (t, d) => { P.textContent = t; P.style.transform = `translate(-50%, ${Math.min(d, 60) - 50}px)`; P.style.opacity = Math.min(1, d / 60); };
+  H.addEventListener('touchstart', e => { y0 = !busy && !readerOn && e.touches.length === 1 && atTop() ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  H.addEventListener('touchmove', e => {
+    if (y0 == null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy <= 0 || !atTop()) { dy = 0; P.style.opacity = 0; return; }
+    show(dy > 70 ? 'Release to sync' : 'Pull to sync', dy);
+  }, { passive: true });
+  H.addEventListener('touchend', async () => {
+    if (y0 == null) return;
+    y0 = null;
+    if (dy <= 70) { P.style.opacity = 0; return; }
+    busy = true; show('Syncing…', 80);
+    try {
+      if (nat) { const n = await importInbox(); if (!n) await resync(); }
+      if (library) await syncLibrary(true); else await refresh();
+    } finally {
+      show(library ? 'Synced' : 'Up to date', 80);
+      setTimeout(() => { P.style.opacity = 0; busy = false; }, 700);
+    }
+  });
+}
 
 // ---------- reader: swipe from the left edge to go back ----------
 {

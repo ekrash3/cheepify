@@ -24,10 +24,15 @@ export function memoryFs(files = new Map()) {
     async readBytes(p) { const v = files.get(norm(p)); return v == null ? null : (typeof v === 'string' ? enc.encode(v) : v); },
     async writeBytes(p, b) { files.set(norm(p), new Uint8Array(b)); },
     async remove(p) { const k = norm(p); for (const f of [...files.keys()]) if (f === k || f.startsWith(k + '/')) files.delete(f); },
+    async move(a, b) {
+      const from = norm(a), to = norm(b);
+      for (const [f, v] of [...files]) if (f === from || f.startsWith(from + '/')) { files.delete(f); files.set(to + f.slice(from.length), v); }
+    },
   };
 }
 
 // Desktop Chrome and Edge (web app and extension): a folder from showDirectoryPicker.
+// No move here (directory handles can't be moved everywhere): library.js copies, then removes.
 export const webFolderSupported = () => typeof globalThis.showDirectoryPicker === 'function';
 export function webFs(root, base = '') {
   const pre = parts(base);
@@ -84,5 +89,6 @@ export function nativeFs(plugin, base = '') {
     async readBytes(p) { const r = await plugin.libRead({ path: full(p), base64: true }); return r.exists ? unb64(r.data) : null; },
     async writeBytes(p, b) { await plugin.libWrite({ path: full(p), data: b64(b) }); },
     async remove(p) { await plugin.libRemove({ path: full(p) }); },
+    async move(a, b) { await plugin.libMove({ from: full(a), to: full(b) }); },
   };
 }

@@ -8,9 +8,16 @@
 //   read(path) -> string | null    writeText(path, s)    (parent folders are created)
 //   readBytes(path) -> Uint8Array | null    writeBytes(path, bytes)    remove(path) (recursive)
 
-export const FORMAT = 1;
+export const FORMAT = 2;  // 1: everything under Readings/. 2: one folder per Cheepify folder.
 export const DOC_EXT = /\.(pdf|epub|docx|html?|txt|md)$/i;
 const TOMB_DAYS = 30;
+
+// A Finder-friendly name for a reading's or a folder's directory.
+export function dirName(name) {
+  const s = String(name || '').replace(/[\/\\:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const cut = s.length > 80 ? s.slice(0, 80).replace(/\s+\S*$/, '') : s; // at a word break
+  return cut.replace(/[. ]+$/, '') || 'Untitled';
+}
 
 export function slug(title, id) {
   const s = String(title || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
@@ -68,22 +75,32 @@ export function notesMarkdown(title, notes, n) {
 
 const README = `This is a Cheepify library.
 
-Each folder in Readings is one reading: its text, your place in it, your notes (notes.md) and the
-original file. Drop a PDF, EPUB, Word, HTML or text file into this folder and Cheepify adds it the
-next time it opens (or when you tap Sync now). Delete readings in the app, not here.
+Each folder here is a Cheepify folder (Strategy, Operations...), and each folder inside it is one
+reading: its text, your place in it, your notes (notes.md) and the original file. Readings that
+aren't in a folder sit at the top level.
+
+Drop a PDF, EPUB, Word, HTML or text file into a folder and Cheepify adds it to that folder the next
+time it opens (or when you pull down to sync). Make a new folder here and it shows up in the app.
+Move or delete readings in the app; moving reading folders between folders here works too.
 `;
 
 const parse = s => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
 const json = o => JSON.stringify(o);
+const parentOf = p => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+const baseOf = p => p.slice(p.lastIndexOf('/') + 1);
+const join = (a, b) => (a ? a + '/' + b : b);
 
 // The sync engine. `store` is the quiet half of store.js (writes that don't echo back here),
-// `importDoc(name, bytes)` turns a dropped file into a new reading and returns its id.
+// `importDoc(name, bytes, folder)` turns a dropped file into a new reading and returns its id.
+//
+// Layout (format 2): a reading lives at `<folder dir>/<reading dir>` or, with no folder, at
+// `<reading dir>`; a reading dir is one holding reading.json. A top-level dir without one is a
+// folder, and where a reading sits is the truth about its folder.
 export function createLibrary(fs, store, { device = '', importDoc, now = () => Date.now() } = {}) {
   let info = null;          // library.json
   let chain = Promise.resolve();
   const pending = new Map(); // id -> timer, for state writes
   const run = f => (chain = chain.then(f, f));
-  const dirOf = m => 'Readings/' + m.dir;
 
   async function libInfo() {
     if (info) return info;
@@ -96,16 +113,36 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
     return info;
   }
 
+  // Copy a whole directory, then remove the old one (or use the adapter's own move).
+  async function move(from, to) {
+    if (from === to) return;
+    if (fs.move) return fs.move(from, to);
+    const copy = async (a, b) => {
+      for (const e of await fs.list(a)) {
+        if (e.dir) await copy(join(a, e.name), join(b, e.name));
+        else await fs.writeBytes(join(b, e.name), await fs.readBytes(join(a, e.name)));
+      }
+    };
+    await copy(from, to);
+    await fs.remove(from);
+  }
+
+  // A free name for a reading dir in `parent` (the title, or the title plus the id if taken).
+  async function freePath(parent, name, id) {
+    const taken = new Set((await fs.list(parent)).map(e => e.name));
+    return join(parent, taken.has(name) ? `${name} (${id})` : name);
+  }
+
   async function writeReading(meta) {
     const lib = await libInfo();
-    const dir = meta.lib === lib.id && meta.dir ? meta.dir : slug(meta.title, meta.id);
+    const dir = meta.lib === lib.id && meta.dir ? meta.dir : await freePath(meta.folder ? dirName(meta.folder) : '', dirName(meta.title), meta.id);
     const m = { ...meta, dir, lib: lib.id };
     const { paras, skips } = await store.getTextRow(meta.id);
-    await fs.writeText(`Readings/${dir}/reading.json`, json(readingDoc(m, paras, skips)));
-    await fs.writeText(`Readings/${dir}/state.json`, json(stateDoc(m, device)));
+    await fs.writeText(`${dir}/reading.json`, json(readingDoc(m, paras, skips)));
+    await fs.writeText(`${dir}/state.json`, json(stateDoc(m, device)));
     const notes = notesDoc(await store.notesFor(meta.id));
-    await fs.writeText(`Readings/${dir}/notes.json`, json(notes));
-    await fs.writeText(`Readings/${dir}/notes.md`, notesMarkdown(m.title, notes.notes, m.n));
+    await fs.writeText(`${dir}/notes.json`, json(notes));
+    await fs.writeText(`${dir}/notes.md`, notesMarkdown(m.title, notes.notes, m.n));
     if (meta.dir !== dir || meta.lib !== lib.id) await store.patchReading(meta.id, { dir, lib: lib.id });
     return m;
   }
@@ -116,9 +153,19 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
     return m && m.lib === lib.id && m.dir ? m : null;
   }
 
+  // Moved to another folder in the app: move its directory to match.
+  async function place(m) {
+    const want = m.folder ? dirName(m.folder) : '';
+    if (parentOf(m.dir) === want) return m;
+    const to = await freePath(want, baseOf(m.dir), m.id);
+    await move(m.dir, to);
+    await store.patchReading(m.id, { dir: to });
+    return { ...m, dir: to };
+  }
+
   // Merge this reading's notes with the folder's copy and write back whatever changed on either side.
   async function syncNotes(m, extraDeleted) {
-    const path = `${dirOf(m)}/notes.json`;
+    const path = `${m.dir}/notes.json`;
     const remote = parse(await fs.read(path)) || { notes: [], deleted: {} };
     const local = await store.notesFor(m.id);
     const merged = mergeNotes({ notes: local, deleted: extraDeleted || {} }, remote, now());
@@ -132,22 +179,18 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
     }
     if (!sameNotes(merged, notesDoc(remote.notes || [], remote.deleted || {}))) {
       await fs.writeText(path, json(merged));
-      await fs.writeText(`${dirOf(m)}/notes.md`, notesMarkdown(m.title, merged.notes, m.n));
+      await fs.writeText(`${m.dir}/notes.md`, notesMarkdown(m.title, merged.notes, m.n));
     }
     return changedLocal;
   }
 
+  // Position and title follow the newer `st`. The folder comes from where the reading sits.
   async function syncState(m) {
-    const path = `${dirOf(m)}/state.json`;
+    const path = `${m.dir}/state.json`;
     const remote = parse(await fs.read(path));
     if (remote && (remote.st || 0) > (m.st || 0)) {
       const f = {};
-      for (const k of ['pos', 'folder', 'title', 'updated', 'st']) if (remote[k] !== undefined && remote[k] !== m[k]) f[k] = remote[k];
-      if (f.folder) {
-        // A folder this device hasn't heard of yet (its folders list may sync later): add it.
-        const fl = await store.getFolders();
-        if (!fl.includes(f.folder)) await store.setFolders([...fl, f.folder], await store.getKV('foldersT', 0));
-      }
+      for (const k of ['pos', 'title', 'updated', 'st']) if (remote[k] !== undefined && remote[k] !== m[k]) f[k] = remote[k];
       if (Object.keys(f).length) { await store.patchReading(m.id, f); return true; }
       return false;
     }
@@ -156,79 +199,137 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
   }
 
   // Readings added on another device: read their whole folder once.
-  async function adopt(dir) {
-    const rj = parse(await fs.read(`Readings/${dir}/reading.json`));
+  async function adopt(dir, folder) {
+    const rj = parse(await fs.read(`${dir}/reading.json`));
     if (!rj || !rj.id || !Array.isArray(rj.paras)) return null;
-    const st = parse(await fs.read(`Readings/${dir}/state.json`)) || {};
+    const st = parse(await fs.read(`${dir}/state.json`)) || {};
     const lib = await libInfo();
-    const meta = { id: rj.id, title: st.title || rj.title, folder: st.folder || '', n: rj.n, words: rj.words, chapters: rj.chapters, outline: rj.outline,
+    const meta = { id: rj.id, title: st.title || rj.title, folder, n: rj.n, words: rj.words, chapters: rj.chapters, outline: rj.outline,
       pos: st.pos || 0, notes: 0, updated: st.updated || rj.created || now(), st: st.st || 0, source: rj.source || '', url: rj.url || '', created: rj.created, dir, lib: lib.id };
     await store.addReading(meta, rj.paras, rj.skips || []);
-    const nj = parse(await fs.read(`Readings/${dir}/notes.json`));
+    const nj = parse(await fs.read(`${dir}/notes.json`));
     for (const n of (nj && nj.notes) || []) await store.addNote({ ...n, readingId: meta.id });
     return meta;
   }
 
-  async function syncFolders() {
+  // fromApp: the app just changed its folders list, so don't add back a folder it removed.
+  async function syncFolders(onDisk = [], fromApp = false) {
     const lib = await libInfo();
-    const local = await store.getFolders(), localT = await store.getKV('foldersT', 0);
+    let local = await store.getFolders(), localT = await store.getKV('foldersT', 0);
     const fresh = parse(await fs.read('library.json')) || lib;
     info = { ...lib, ...fresh };
+    let changed = false;
     if ((fresh.foldersT || 0) > localT && json(fresh.folders || []) !== json(local)) {
-      await store.setFolders(fresh.folders || [], fresh.foldersT);
-      return true;
+      local = fresh.folders || []; localT = fresh.foldersT;
+      await store.setFolders(local, localT); changed = true;
     }
+    // A folder made in Finder (or by another device's reading) joins the list.
+    const known = new Set(local.map(dirName));
+    const extra = fromApp ? [] : onDisk.filter(d => !known.has(d));
+    if (extra.length) { local = [...local, ...extra]; localT = now(); await store.setFolders(local, localT); changed = true; }
     if (localT > (fresh.foldersT || 0)) {
       info = { ...info, folders: local, foldersT: localT };
       await fs.writeText('library.json', json(info));
     }
-    return false;
+    // A folder removed in the app: remove its directory if nothing is left in it.
+    const keep = new Set(local.map(dirName));
+    for (const d of onDisk) if (!keep.has(d)) {
+      const left = (await fs.list(d)).filter(e => !e.name.startsWith('.'));
+      if (!left.length) await fs.remove(d);
+    }
+    return changed;
+  }
+
+  // Format 1 kept every reading in Readings/<slug>: move each into its folder.
+  async function migrate() {
+    const lib = await libInfo();
+    if ((lib.format || 1) >= 2) return;
+    for (const e of await fs.list('Readings')) {
+      if (!e.dir) continue;
+      const from = `Readings/${e.name}`;
+      const st = parse(await fs.read(`${from}/state.json`)) || {};
+      const rj = st.title ? null : parse(await fs.read(`${from}/reading.json`));
+      const id = e.name.slice(e.name.lastIndexOf('-') + 1);
+      await move(from, await freePath(st.folder ? dirName(st.folder) : '', dirName(st.title || (rj && rj.title) || e.name), id));
+    }
+    if (!(await fs.list('Readings')).length) await fs.remove('Readings');
+    info = { ...lib, format: FORMAT };
+    await fs.writeText('library.json', json(info));
+    await fs.writeText('README.txt', README);
+  }
+
+  // Everything in the library folder: readings (with their folder), folder dirs, dropped files.
+  async function survey() {
+    const found = [], folders = [], drops = [];
+    for (const e of await fs.list('')) {
+      if (e.name.startsWith('.')) continue;
+      if (!e.dir) { if (DOC_EXT.test(e.name) && !/^readme\.txt$/i.test(e.name)) drops.push({ path: e.name, folder: '' }); continue; }
+      const sub = await fs.list(e.name);
+      if (sub.some(x => !x.dir && x.name === 'reading.json')) { found.push({ path: e.name, folder: '' }); continue; }
+      folders.push(e.name);
+      for (const x of sub) {
+        if (x.name.startsWith('.')) continue;
+        if (x.dir) found.push({ path: `${e.name}/${x.name}`, folder: e.name });
+        else if (DOC_EXT.test(x.name)) drops.push({ path: `${e.name}/${x.name}`, folder: e.name });
+      }
+    }
+    return { found, folders, drops };
   }
 
   async function scan() {
     const out = { added: 0, removed: 0, updated: 0, imported: 0, written: 0 };
     const lib = await libInfo();
-    if (await syncFolders()) out.updated++;
-    const entries = await fs.list('Readings');
-    const dirs = new Set(entries.filter(e => e.dir).map(e => e.name));
+    await migrate();
+    const { found, folders, drops } = await survey();
+    if (await syncFolders(folders)) out.updated++;
+    // App folder names by their directory name.
+    const folderName = new Map((await store.getFolders()).map(f => [dirName(f), f]));
+    const nameOf = d => (d ? folderName.get(d) || d : '');
+
     let local = await store.listReadings();
     const byDir = new Map(local.filter(m => m.lib === lib.id && m.dir).map(m => [m.dir, m]));
-
-    for (const dir of dirs) {
-      const m = byDir.get(dir);
-      if (m) {
-        if (await syncState(m)) out.updated++;
-        if (await syncNotes(m)) out.updated++;
-      } else {
-        const rj = parse(await fs.read(`Readings/${dir}/reading.json`));
-        const known = rj && local.find(d => d.id === rj.id);
-        if (known) { await store.patchReading(known.id, { dir, lib: lib.id }); const k = { ...known, dir, lib: lib.id }; await syncState(k); await syncNotes(k); }
-        else if (await adopt(dir)) out.added++;
+    const seen = new Set();
+    for (const f of found) {
+      let m = byDir.get(f.path);
+      if (!m) {
+        const rj = parse(await fs.read(`${f.path}/reading.json`));
+        if (!rj || !rj.id) continue; // still downloading, or not a reading
+        const known = local.find(d => d.id === rj.id);
+        if (!known) { if (await adopt(f.path, nameOf(f.folder))) { out.added++; seen.add(rj.id); } continue; }
+        // Moved (in Finder or by another device), or not linked to this library yet.
+        await store.patchReading(known.id, { dir: f.path, lib: lib.id });
+        m = { ...known, dir: f.path, lib: lib.id };
       }
+      seen.add(m.id);
+      if (m.folder !== nameOf(f.folder)) { await store.patchReading(m.id, { folder: nameOf(f.folder) }); m = { ...m, folder: nameOf(f.folder) }; out.updated++; }
+      if (await syncState(m)) out.updated++;
+      if (await syncNotes(m)) out.updated++;
     }
 
-    // Linked readings whose folder is gone were deleted on another device. A listing with no
+    // Linked readings whose folder is gone were deleted on another device. A library with no
     // readings at all while some are linked means the folder is unavailable, not emptied: skip.
-    const gone = [...byDir.values()].filter(m => !dirs.has(m.dir));
-    if (dirs.size || !byDir.size) for (const m of gone) { await store.removeReading(m.id); out.removed++; }
+    local = await store.listReadings();
+    const linkedHere = local.filter(m => m.lib === lib.id && m.dir);
+    const gone = linkedHere.filter(m => !seen.has(m.id));
+    if (found.length || !linkedHere.length) for (const m of gone) { await store.removeReading(m.id); out.removed++; }
 
     // Readings only on this device (added before the library was chosen, or while it was offline).
-    local = await store.listReadings();
-    for (const m of local.filter(d => d.lib !== lib.id || !d.dir || !dirs.has(d.dir))) {
-      if (m.lib === lib.id && m.dir && !dirs.has(m.dir)) continue; // just removed above
+    for (const m of await store.listReadings()) {
+      if (m.lib === lib.id && m.dir) continue;
       await writeReading(m); out.written++;
     }
 
-    // Files dropped into the library folder become readings.
-    for (const e of await fs.list('')) {
-      if (e.dir || !DOC_EXT.test(e.name) || /^readme\.txt$/i.test(e.name) || !importDoc) continue;
-      const bytes = await fs.readBytes(e.name);
+    // Files dropped into the library or one of its folders become readings in that folder.
+    for (const d of drops) {
+      if (!importDoc) break;
+      const bytes = await fs.readBytes(d.path);
       if (!bytes) continue;
-      const id = await importDoc(e.name, bytes);
+      const name = baseOf(d.path);
+      const id = await importDoc(name, bytes, nameOf(d.folder));
       if (!id) continue;
-      const m = await linked(id) || await writeReading((await store.listReadings()).find(d => d.id === id));
-      await fs.writeBytes(`${dirOf(m)}/original.${e.name.split('.').pop().toLowerCase()}`, bytes);
-      await fs.remove(e.name);
+      const m = await linked(id) || await writeReading((await store.listReadings()).find(x => x.id === id));
+      await fs.writeBytes(`${m.dir}/original.${name.split('.').pop().toLowerCase()}`, bytes);
+      await fs.remove(d.path);
       out.imported++;
     }
     return out;
@@ -236,8 +337,10 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
 
   async function writeStateNow(id) {
     pending.delete(id);
-    const m = await linked(id);
-    if (m) await fs.writeText(`${dirOf(m)}/state.json`, json(stateDoc(m, device)));
+    let m = await linked(id);
+    if (!m) return;
+    m = await place(m);
+    await fs.writeText(`${m.dir}/state.json`, json(stateDoc(m, device)));
   }
 
   // Hooks store.js calls after each local change.
@@ -252,9 +355,13 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
       const m = await linked(readingId);
       if (m) await syncNotes(m, deletedId ? { [deletedId]: now() } : null);
     }),
-    remove: meta => run(async () => { const lib = await libInfo(); if (meta && meta.lib === lib.id && meta.dir) await fs.remove('Readings/' + meta.dir); }),
-    folders: () => run(syncFolders),
-    original: (id, name, bytes) => run(async () => { const m = await linked(id); if (m) await fs.writeBytes(`${dirOf(m)}/original.${name.split('.').pop().toLowerCase()}`, bytes); }),
+    remove: meta => run(async () => { const lib = await libInfo(); if (meta && meta.lib === lib.id && meta.dir) await fs.remove(meta.dir); }),
+    folders: () => run(async () => {
+      // Moves out of a removed or renamed folder first, so its directory is empty by then.
+      for (const id of [...pending.keys()]) { clearTimeout(pending.get(id)); await writeStateNow(id); }
+      await syncFolders((await survey()).folders, true);
+    }),
+    original: (id, name, bytes) => run(async () => { const m = await linked(id); if (m) await fs.writeBytes(`${m.dir}/original.${name.split('.').pop().toLowerCase()}`, bytes); }),
   };
 
   return {
