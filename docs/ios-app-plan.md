@@ -1,5 +1,29 @@
 # iPhone app: build plan (handoff)
 
+> **Status (2026-12-02): steps 1 to 4 are built. Step 5 (web app defaults to Kokoro) isn't done yet.** Install steps are in the README's iPhone app section. Differences from this plan:
+> - **Model delivery:** the Kokoro model is bundled in the app, not downloaded on first launch, on the maintainer's call. It's `kokoro-int8-multi-lang-v1_0`, trimmed to English (about 143 MB), fetched by `scripts/fetch-kokoro-model.sh`. Heart is speaker id 3, read from the model's own `speaker2id` metadata. The 28 English voices are offered.
+> - **sherpa-onnx version:** pinned to 1.13.8, not 2.x. The 2.x Kokoro front end only uses a lexicon and skips any word that isn't in it. In a test it dropped "articles", "1985", "Bourdieu" and "42". 1.13.8 falls back to espeak-ng. Measured RTF on an M-series Mac is about 0.5 (2 threads).
+> - **After the first on-phone test (2026-12-02):**
+>   - Kokoro loads, warms up and benchmarks 2, 3 or 4 threads at launch.
+>   - It buffers about 50 seconds of audio ahead, with a short first piece after play, seek or a voice change.
+>   - Generated audio is cached on disk per reading, voice and speed.
+>   - Silence fills the gap if generation falls behind, so the player is never idle while locked.
+>   - The last reading reopens after iOS closes the app.
+>   - Lock screen: only previous and next sentence.
+>   - The reader header is sticky, and swiping from the left edge goes back.
+>   - There's a Share Extension (App Group inbox) plus document types for Open in Cheepify.
+>   - MP3 export shows an estimate and warns when Cheepify goes to the background.
+>   - A debug line shows the RTF.
+> - **After the second on-phone test (2026-12-02):**
+>   - The share extension's activation rule now also accepts file URLs (how Messages hands over a PDF) and untyped data (checked by its first bytes). It takes every attachment, preferring a document over a link to it and a link over the text that came with it.
+>   - Readings have an outline (`[{ title, level, sentence }]`) from the EPUB table of contents, PDF bookmarks or larger-font lines, Word heading styles, HTML h1 to h3, or heading and "Chapter N" lines in plain text. The reader has a Contents sheet, the current chapter in the header and chapter ticks on the progress bar. The sleep timer and "This chapter" export use it.
+>   - Back keeps the reading loaded. A mini player shows on the library, on the web too.
+>   - Double-tap a sentence to play from it.
+>   - Returning from the lock screen to the library happened because iOS killed the web view's content process (memory pressure with Kokoro loaded). Capacitor reloads the page, and the page now reattaches to the running native player without touching the audio.
+>   - Kokoro generates in pieces of at most about 150 characters and benchmarks one model at a time. On the Mac that cut peak memory from about 775 MB to about 470 MB. The model is released on a memory warning while paused.
+>   - Audio session setup and activation run off the main thread.
+> - **Additions:** JS-initiated play/pause don't echo `state` events. There's a `seek({ index })`, so lock-screen play starts where you tapped. `saveFile` backs notes and backups, because web views can't download. The last position is kept in UserDefaults, in case iOS closes the app while it's reading locked.
+
 This is a build brief for a Claude Code session on the maintainer's Mac. Goal: a Cheepify iPhone app that **reads in the Kokoro voice by default and keeps reading with the screen locked**, installed for free from Xcode, with no App Store.
 
 ## Decisions (from the maintainer)

@@ -3,6 +3,8 @@
 //   kokoro: an open neural voice that runs on this device (opt-in download)
 // Each engine reads S[i], S[i+1], ... and reports progress through hooks.
 
+import { batches, splitParts, polish, pauseAfter } from './locked.js';
+
 export const synth = typeof speechSynthesis !== 'undefined' ? speechSynthesis : null;
 
 export function createDeviceEngine(hooks) {
@@ -91,18 +93,33 @@ function generate(text, voice, speed) {
 export function createKokoroEngine(hooks) {
   let ctx = null, src = null, tok = 0, voice = 'af_heart', rate = 1, cache = new Map(), S = [];
   const key = i => `${i}|${voice}|${rate}`;
-  const get = i => {
-    const k = key(i);
-    if (!cache.has(k)) cache.set(k, generate(S[i], voice, rate).then(d => {
-      const buf = ctx.createBuffer(1, d.audio.length, d.sr);
-      buf.copyToChannel(d.audio, 0);
-      return buf;
-    }));
-    return cache.get(k);
+  // One Kokoro call per batch of two or three short sentences (#4), split back at the pause
+  // between them; `alone` keeps the first sentence after play quick to start. Each sentence is
+  // loudness-normalized with faded ends and carries its pause (#8).
+  const get = (i, alone) => {
+    if (!cache.has(key(i))) {
+      const paraEnd = this_.paraEnd || new Set();
+      const ids = alone ? [i] : batches(S, i, Math.min(S.length, i + 6), paraEnd)[0];
+      const p = generate(ids.map(j => S[j]).join(' '), voice, rate).then(d => {
+        const parts = splitParts(d.audio, d.sr, ids.map(j => S[j]));
+        let off = 0;
+        return ids.map((j, k) => {
+          const y = polish(d.audio.subarray(off, off + parts[k]), d.sr);
+          off += parts[k];
+          const gap = Math.round(d.sr * pauseAfter(S[j], paraEnd.has(j)) / rate);
+          const buf = ctx.createBuffer(1, y.length + gap, d.sr);
+          buf.copyToChannel(y, 0);
+          return buf;
+        });
+      });
+      ids.forEach((j, k) => { if (!cache.has(key(j))) cache.set(key(j), p.then(b => b[k])); });
+    }
+    return cache.get(key(i));
   };
-  const prune = i => { for (const k of cache.keys()) { const n = +k.split('|')[0]; if (n < i - 1 || n > i + 4) cache.delete(k); } };
-  return {
+  const prune = i => { for (const k of cache.keys()) { const n = +k.split('|')[0]; if (n < i - 1 || n > i + 6) cache.delete(k); } };
+  const this_ = {
     name: 'kokoro',
+    paraEnd: null,   // the reading's paragraph ends (main.js sets it), for pauses and batching
     maxRate: 2,
     setVoice(v) { voice = v; cache.clear(); },
     setRate(r) { rate = r; cache.clear(); },
@@ -115,12 +132,13 @@ export function createKokoroEngine(hooks) {
       if (i >= S.length) return hooks.onEnd();
       if (!ready) return hooks.onError('The Kokoro voice is not loaded yet. Turn it on under Voices.');
       prune(i);
-      hooks.onBusy && hooks.onBusy(!cache.has(key(i)));
+      const fresh = !cache.has(key(i));
+      hooks.onBusy && hooks.onBusy(fresh);
       let buf;
-      try { await ready; buf = await get(i); } catch (e) { if (t === tok) hooks.onError('Kokoro voice failed: ' + e.message); return; }
+      try { await ready; buf = await get(i, fresh); } catch (e) { if (t === tok) hooks.onError('Kokoro voice failed: ' + e.message); return; }
       if (t !== tok) return;
       hooks.onBusy && hooks.onBusy(false);
-      for (let j = i + 1; j <= Math.min(i + 2, S.length - 1); j++) get(j).catch(() => {});
+      for (let j = i + 1; j <= Math.min(i + 3, S.length - 1); j++) get(j).catch(() => {});
       src = ctx.createBufferSource();
       src.buffer = buf;
       src.connect(ctx.destination);
@@ -134,5 +152,60 @@ export function createKokoroEngine(hooks) {
     },
     pause() { tok++; if (src) { try { src.onended = null; src.stop(); } catch {} src = null; } },
     stop() { this.pause(); },
+  };
+  return this_;
+}
+
+// ---------- iPhone app ----------
+// In the Capacitor build, a native plugin owns playback so it keeps reading with the
+// screen locked. JS hands it the whole reading once and follows its progress events.
+export const NATIVE = !!(globalThis.Capacitor && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform());
+
+export async function nativePlugins() {
+  if (!Capacitor.registerPlugin) {
+    // The native bridge alone doesn't expose plugins; Capacitor's core runtime (vendored) does.
+    await new Promise((ok, no) => {
+      const s = document.createElement('script');
+      s.src = new URL('../vendor/capacitor.js', import.meta.url).href;
+      s.onload = ok; s.onerror = () => no(new Error('Could not load the Capacitor runtime'));
+      document.head.appendChild(s);
+    });
+  }
+  return { speech: Capacitor.registerPlugin('CheepifySpeech'), app: Capacitor.registerPlugin('App') };
+}
+
+// Kokoro voices (bundled model) first, then every voice iOS offers. `kokoro` is the model's
+// status: { status: 'ready' | 'failed' | 'loading', error }.
+export async function nativeVoices(plugin) {
+  const { voices, kokoro } = await plugin.voices();
+  return {
+    voices: voices.map(v => ({ id: v.id, name: v.name, lang: v.lang, quality: v.quality, backend: v.backend || 'system', novelty: v.novelty, localService: true })),
+    kokoro: kokoro || { status: 'failed', error: '' },
+  };
+}
+
+export function createNativeEngine(plugin, hooks) {
+  // Calls run in order, so play never overtakes the load before it.
+  let chain = Promise.resolve();
+  const q = f => (chain = chain.then(f).catch(e => hooks.onError('The voice failed: ' + (e.message || e))));
+  plugin.addListener('sentence', d => hooks.onSentence(d.index));
+  plugin.addListener('state', d => hooks.onNativeState(d));
+  let kokoro = false;
+  return {
+    name: 'native',
+    // Kokoro sounds natural up to about 2x; device voices go to 3x.
+    get maxRate() { return kokoro ? 2 : 3; },
+    get isKokoro() { return kokoro; },
+    plugin,
+    load(S, info) { q(() => plugin.load({ sentences: S, ...info })); },
+    setVoice(v) { kokoro = !!(v && v.backend === 'kokoro'); q(() => plugin.setVoice({ id: v ? v.id : '' })); },
+    setRate(r) { q(() => plugin.setRate({ rate: r })); },
+    start(S, i) { q(() => plugin.play({ index: i })); },
+    seek(i) { q(() => plugin.seek({ index: i })); },
+    pause() { q(() => plugin.pause()); },
+    stop() { q(() => plugin.stop()); },
+    setSleep(o) { q(() => plugin.setSleep(o)); },
+    clearSleep() { q(() => plugin.clearSleep()); },
+    state() { return chain.then(() => plugin.state()); },
   };
 }

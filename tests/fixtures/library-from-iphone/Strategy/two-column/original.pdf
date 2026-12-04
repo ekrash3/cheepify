@@ -1,0 +1,66 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 2430 >>
+stream
+BT /F1 18 Tf 1 0 0 1 120 740 Tm (A Synthetic Two Column Test Page) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 690 Tm (Left column sentence one begins here and) Tj ET
+BT /F1 10 Tf 1 0 0 1 320 690 Tm (Right column sentence one starts here and) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 677 Tm (continues onto this line before it ends.) Tj ET
+BT /F1 10 Tf 1 0 0 1 320 677 Tm (it carries on to the next line as well.) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 664 Tm (Left column sentence two is also here) Tj ET
+BT /F1 10 Tf 1 0 0 1 320 664 Tm (Right column sentence two follows next) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 651 Tm (and it finishes on the following line.) Tj ET
+BT /F1 10 Tf 1 0 0 1 320 651 Tm (and ends after this second line of text.) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 638 Tm (A third left sentence wraps around too) Tj ET
+BT /F1 10 Tf 1 0 0 1 320 638 Tm (A third right sentence is written here) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 625 Tm (and closes the left column neatly now.) Tj ET
+BT /F1 10 Tf 1 0 0 1 320 625 Tm (and it closes on this line of the page.) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 612 Tm (The fourth left sentence keeps on going) Tj ET
+BT /F1 10 Tf 1 0 0 1 320 612 Tm (The fourth right sentence is the last) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 599 Tm (until the column bottom where it ends.) Tj ET
+BT /F1 10 Tf 1 0 0 1 320 599 Tm (one of the right column on this page.) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 560 Tm (Table 1: Revenue by year) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 540 Tm (Year) Tj ET
+BT /F1 10 Tf 1 0 0 1 170 540 Tm (2019) Tj ET
+BT /F1 10 Tf 1 0 0 1 280 540 Tm (2020) Tj ET
+BT /F1 10 Tf 1 0 0 1 390 540 Tm (2021) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 526 Tm (Revenue) Tj ET
+BT /F1 10 Tf 1 0 0 1 170 526 Tm (10.5) Tj ET
+BT /F1 10 Tf 1 0 0 1 280 526 Tm (12.25) Tj ET
+BT /F1 10 Tf 1 0 0 1 390 526 Tm (14.0) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 512 Tm (Costs) Tj ET
+BT /F1 10 Tf 1 0 0 1 170 512 Tm (8.1) Tj ET
+BT /F1 10 Tf 1 0 0 1 280 512 Tm (9.3) Tj ET
+BT /F1 10 Tf 1 0 0 1 390 512 Tm (10.2) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 480 Tm (The paragraph after the table is ordinary body text across the page.) Tj ET
+BT /F1 10 Tf 1 0 0 1 60 467 Tm (It has a second sentence that should be read aloud as well.) Tj ET
+BT /F1 7 Tf 1 0 0 1 60 90 Tm (1 A footnote at the foot of the page, set in a smaller size than the body text.) Tj ET
+BT /F1 7 Tf 1 0 0 1 60 81 Tm (and continuing on a second small line for good measure here.) Tj ET
+BT /F1 6 Tf 0 1 -1 0 30 300 Tm (COPYRIGHT SYNTHETIC FIXTURE) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000002723 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+2793
+%%EOF

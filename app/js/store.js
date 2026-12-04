@@ -1,5 +1,6 @@
-// Library storage in IndexedDB. Everything stays on this device.
-// Stores: readings (metadata), texts (sentences), notes, kv (folders and settings).
+// Library storage in IndexedDB: the fast local copy. With a library folder chosen (library.js),
+// every change here is mirrored to the folder, and `quiet` (below) is how the folder writes back
+// without echoing. Stores: readings (metadata), texts (sentences), notes, kv (folders and settings).
 
 const DB_NAME = 'cheepify', VERSION = 1;
 let dbp = null;
@@ -31,6 +32,13 @@ async function tx(stores, mode, fn) {
 }
 function changed() { listeners.forEach(f => f()); chan && chan.postMessage('changed'); }
 
+// The library folder's hooks (library.js createLibrary().mirror), or null when there is none.
+let mirror = null;
+export const setMirror = m => { mirror = m; };
+const tell = (f, ...a) => { try { if (mirror) mirror[f](...a); } catch (e) { console.warn('library', e); } };
+// Fields that live in state.json; anything else about a reading lives in reading.json.
+const STATE_KEYS = new Set(['pos', 'updated', 'folder', 'title', 'done', 'doneAt', 'st', 'notes', 'dir', 'lib']);
+
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 export const onChange = f => { listeners.add(f); return () => listeners.delete(f); };
 
@@ -38,22 +46,30 @@ export async function listReadings() {
   const all = await tx('readings', 'readonly', s => done(s.getAll()));
   return all.sort((a, b) => (b.updated || 0) - (a.updated || 0));
 }
-export async function addReading(meta, paras) {
-  await tx(['readings', 'texts'], 'readwrite', (r, t) => { r.put(meta); t.put({ id: meta.id, paras }); });
+async function _addReading(meta, paras, skips = []) {
+  await tx(['readings', 'texts'], 'readwrite', (r, t) => { r.put(meta); t.put({ id: meta.id, paras, skips }); });
   changed();
 }
 export async function getText(id) {
   const row = await tx('texts', 'readonly', s => done(s.get(id)));
   return row ? row.paras : [];
 }
-export async function patchReading(id, fields, quiet) {
+// The text plus its skipped text (readings saved before skips have none).
+export async function getTextRow(id) {
+  const row = await tx('texts', 'readonly', s => done(s.get(id)));
+  return { paras: row ? row.paras : [], skips: (row && row.skips) || [] };
+}
+async function _saveText(id, paras, skips) {
+  await tx('texts', 'readwrite', s => { s.put({ id, paras, skips }); });
+}
+async function _patchReading(id, fields, quiet) {
   await tx('readings', 'readwrite', async s => {
     const cur = await done(s.get(id));
     if (cur) s.put({ ...cur, ...fields });
   });
   if (!quiet) changed();
 }
-export async function removeReading(id) {
+async function _removeReading(id) {
   await tx(['readings', 'texts', 'notes'], 'readwrite', async (r, t, n) => {
     r.delete(id); t.delete(id);
     const keys = await done(n.index('readingId').getAllKeys(id));
@@ -65,24 +81,55 @@ export async function removeReading(id) {
 export async function getKV(k, d) { const row = await tx('kv', 'readonly', s => done(s.get(k))); return row ? row.v : d; }
 export async function setKV(k, v) { await tx('kv', 'readwrite', s => { s.put({ k, v }); }); changed(); }
 export const getFolders = () => getKV('folders', []);
-export const setFolders = list => setKV('folders', list);
+async function _setFolders(list, t) { await setKV('foldersT', t || Date.now()); await setKV('folders', list); }
+export async function setFolders(list) { await _setFolders(list); tell('folders'); }
+// The pronunciation list (#7), synced through library.json like the folders list.
+async function _setPron(list, t) { await setKV('pronT', t || Date.now()); await setKV('pron', list); }
+export async function setPron(list) { await _setPron(list); tell('folders'); }
 
+export async function allNotes() { return tx('notes', 'readonly', s => done(s.getAll())); }
 export async function notesFor(readingId) {
   const l = await tx('notes', 'readonly', s => done(s.index('readingId').getAll(readingId)));
   return l.sort((a, b) => a.at - b.at || a.created - b.created);
 }
-export async function addNote(note) {
+async function _addNote(note) {
   await tx('notes', 'readwrite', s => { s.put(note); });
   const count = (await notesFor(note.readingId)).length;
-  await patchReading(note.readingId, { notes: count }, true);
+  await _patchReading(note.readingId, { notes: count }, true);
   changed();
 }
-export async function deleteNote(note) {
+async function _deleteNote(note) {
   await tx('notes', 'readwrite', s => { s.delete(note.id); });
   const count = (await notesFor(note.readingId)).length;
-  await patchReading(note.readingId, { notes: count }, true);
+  await _patchReading(note.readingId, { notes: count }, true);
   changed();
 }
+
+// Public writes: save, then tell the library folder.
+export async function addReading(meta, paras, skips = []) {
+  await _addReading({ created: Date.now(), ...meta }, paras, skips); tell('reading', meta.id);
+}
+export async function saveText(id, paras, skips) { await _saveText(id, paras, skips); tell('reading', id); }
+export async function patchReading(id, fields, quiet) {
+  const stateOnly = Object.keys(fields).every(k => STATE_KEYS.has(k));
+  const f = ['pos', 'folder', 'title', 'done'].some(k => k in fields) ? { ...fields, st: Date.now() } : fields;
+  await _patchReading(id, f, quiet);
+  tell(stateOnly ? 'state' : 'reading', id);
+}
+export async function removeReading(id) {
+  const meta = await tx('readings', 'readonly', s => done(s.get(id)));
+  await _removeReading(id); tell('remove', meta);
+}
+export async function addNote(note) { await _addNote({ ...note, t: Date.now() }); tell('notes', note.readingId); }
+export async function deleteNote(note) { await _deleteNote(note); tell('notes', note.readingId, note.id); }
+
+// What library.js uses to apply changes from the folder: the same writes, without echoing back.
+export const quiet = {
+  listReadings, getTextRow, notesFor, getFolders, getKV,
+  addReading: _addReading, saveText: _saveText, removeReading: _removeReading,
+  patchReading: (id, f) => _patchReading(id, f), addNote: _addNote, deleteNote: _deleteNote,
+  setFolders: _setFolders, setPron: _setPron,
+};
 
 // Backup and restore as one JSON file.
 export async function exportAll() {
@@ -95,8 +142,7 @@ export async function importAll(data) {
     (data.readings || []).forEach(x => r.put(x));
     (data.texts || []).forEach(x => t.put(x));
     (data.notes || []).forEach(x => n.put(x));
-    const f = (data.kv || []).find(x => x.k === 'folders');
-    if (f) k.put(f);
+    for (const key of ['folders', 'pron']) { const f = (data.kv || []).find(x => x.k === key); if (f) k.put(f); }
   });
   changed();
   return (data.readings || []).length;

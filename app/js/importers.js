@@ -1,6 +1,7 @@
 // File importers: PDF, Word, EPUB, HTML and plain text. Libraries are vendored
 // so the same code runs in the web app and in the Chrome extension.
-import { textToParas, htmlParas, finishParas, CHAPTER } from './text.js';
+import { textToParas, htmlParas, finishParas, CHAPTER, head, skip } from './text.js';
+import { fromPdfItem, layoutPage, classifyLines } from './pdf-layout.js';
 
 const loaded = {};
 export function loadScript(name) {
@@ -20,69 +21,215 @@ async function readPdf(file, o, status) {
   const lib = globalThis.pdfjsLib;
   lib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
   const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-  const pages = [];
+  const pages = [], extras = [];
   for (let n = 1; n <= pdf.numPages; n++) {
     status(`Reading page ${n} of ${pdf.numPages}…`);
-    const tc = await (await pdf.getPage(n)).getTextContent();
-    const lines = [];
-    let cur = null;
-    for (const it of tc.items) {
-      if (!('str' in it)) continue;
-      const x = it.transform[4], y = it.transform[5], h = Math.abs(it.transform[3]) || it.height || 10;
-      if (!cur || Math.abs(y - cur.y) > h * 0.5) { if (cur && cur.s.trim()) lines.push(cur); cur = { s: '', y, h, end: x }; }
-      if (cur.s && !/\s$/.test(cur.s) && !/^\s/.test(it.str) && x - cur.end > h * 0.15) cur.s += ' ';
-      cur.s += it.str;
-      cur.end = x + (it.width || 0);
-      if (it.hasEOL) { if (cur.s.trim()) lines.push(cur); cur = null; }
-    }
-    if (cur && cur.s.trim()) lines.push(cur);
+    const page = await pdf.getPage(n);
+    const tc = await page.getTextContent();
+    const items = tc.items.filter(it => 'str' in it).map(it => fromPdfItem(it, tc.styles));
+    const { lines, margin, linenums } = layoutPage(items, { width: page.view[2] - page.view[0] });
     pages.push(lines);
+    extras.push({ margin, linenums });
   }
   if (!pages.some(l => l.length)) throw new Error('This PDF has no text layer (it looks like a scan). Run it through OCR first.');
 
-  // Drop running headers, footers and page numbers that repeat across pages.
-  if (o.head) {
-    const norm = s => s.trim().toLowerCase().replace(/\d+/g, '#');
-    const cnt = {};
-    for (const l of pages) new Set([...l.slice(0, 2), ...l.slice(-2)].map(x => norm(x.s))).forEach(k => cnt[k] = (cnt[k] || 0) + 1);
-    const lim = Math.max(2, pages.length * 0.4);
-    for (let i = 0; i < pages.length; i++) {
-      const l = pages[i], n = l.length;
-      pages[i] = l.filter((x, j) => {
-        const k = norm(x.s);
-        if (/^(page\s*)?[#ivxlc]+(\s*of\s*#)?$/.test(k)) return false;
-        return !((j < 2 || j >= n - 2) && cnt[k] >= lim);
-      });
-    }
-  }
+  // Running headers, footers and page numbers that repeat across pages. Candidates are the two
+  // highest and two lowest lines on the page (by position: a footer can sit at the bottom of the
+  // left column, mid-way through the reading order). Compared by letters only, so OCR noise and
+  // changing page numbers or dates still match.
+  const norm = s => { const k = s.toLowerCase().replace(/[^a-z]/g, ''); return k.length >= 4 ? k : s.trim().toLowerCase().replace(/\d+/g, '#'); };
+  const cnt = {};
+  const edge = l => { const ys = l.map(x => x.y).sort((a, b) => b - a); const hi = ys[Math.min(1, ys.length - 1)], lo = ys[Math.max(0, ys.length - 2)]; return x => x.y >= hi || x.y <= lo; };
+  const edges = pages.map(edge);
+  pages.forEach((l, i) => new Set(l.filter(edges[i]).map(x => norm(x.s))).forEach(k => cnt[k] = (cnt[k] || 0) + 1));
+  const lim = Math.max(2, pages.length * 0.4);
+  pages.forEach((l, i) => l.forEach(x => {
+    if (!edges[i](x)) return;
+    const k = norm(x.s);
+    if (/^(page\s*)?[#ivxlc]+(\s*of\s*#)?$/.test(k) || cnt[k] >= lim) x.kind = 'header';
+  }));
+  // Footnotes, captions, tables, equations and figure text.
+  classifyLines(pages);
 
-  // Rebuild paragraphs from line spacing and short last lines.
+  // Headings: the PDF's own outline (bookmarks) when it has one, otherwise lines set larger than the body.
+  status('Finding chapters…');
+  if (!(await pdfOutlineMarks(pdf, pages))) fontSizeMarks(pages);
+
+  // Rebuild paragraphs from line spacing and short last lines. Heading lines stand alone.
+  // Skipped lines become skip blocks; one that interrupts a paragraph (a footnote at the foot of
+  // a column, a figure mid-paragraph) waits until that paragraph ends.
   const paras = [];
-  let buf = '';
-  const push = () => { if (buf.trim()) paras.push(buf.trim()); buf = ''; };
+  let buf = '', pend = [], grp = null;
+  const ended = () => /[.?!"”]$/.test(buf.trim());
+  const push = () => { if (buf.trim()) paras.push(buf.trim()); buf = ''; if (pend.length) { paras.push(...pend); pend = []; } };
+  const emit = sk => { if (!sk.text) return; if (buf.trim() && !ended()) pend.push(sk); else { push(); paras.push(sk); } };
+  const flushGrp = () => { if (grp) emit(skip(grp.kind, grp.parts.join(' '))); grp = null; };
   const add = s => {
     s = s.trim();
     if (!buf) { buf = s; return; }
     if (/[a-z]-$/.test(buf) && /^[a-z]/.test(s)) buf = buf.slice(0, -1) + s; else buf += ' ' + s;
   };
-  for (const l of pages) {
+  pages.forEach((l, pi) => {
+    emit(skip('margin', extras[pi].margin));
+    emit(skip('linenum', extras[pi].linenums));
+    const body = l.filter(x => !x.kind);
     const gaps = [];
-    for (let i = 1; i < l.length; i++) { const g = l[i - 1].y - l[i].y; if (g > 0) gaps.push(g); }
+    for (let i = 1; i < body.length; i++) { const g = body[i - 1].y - body[i].y; if (g > 0 && !body[i].top) gaps.push(g); }
     gaps.sort((a, b) => a - b);
     const med = gaps[gaps.length >> 1] || 14;
-    const lens = l.map(x => x.s.trim().length).sort((a, b) => a - b);
+    const lens = body.map(x => x.s.trim().length).sort((a, b) => a - b);
     const typ = lens[Math.floor(lens.length * 0.75)] || 60;
     for (let i = 0; i < l.length; i++) {
-      if (i > 0) {
-        const g = l[i - 1].y - l[i].y, prev = l[i - 1].s.trim();
-        if (g > med * 1.45 || g < 0 || (/[.?!:"”]$/.test(prev) && prev.length < typ * 0.7)) push();
+      const x = l[i];
+      if (x.kind) {
+        if (!grp || grp.kind !== x.kind || x.capStart) { flushGrp(); grp = { kind: x.kind, parts: [] }; }
+        grp.parts.push(x.s.trim());
+        continue;
       }
-      add(l[i].s);
+      flushGrp();
+      const p = l[i - 1];
+      if (x.marks) { push(); paras.push(...x.marks); }
+      else if (buf && !x.cont) {
+        // The top of a column, a page or the text after a skipped block continues the paragraph
+        // unless the last line ended one.
+        if (!p || x.top || p.kind) { if (ended()) push(); }
+        else {
+          const g = p.y - x.y, prev = p.s.trim();
+          if (g > med * 1.45 || g < 0 || (/[.?!:"”]$/.test(prev) && prev.length < typ * 0.7)) push();
+        }
+      }
+      add(x.s);
+      if (x.solo && !(l[i + 1] && l[i + 1].cont)) push();
     }
-    if (/[.?!"”]$/.test(buf)) push();
-  }
+    flushGrp();
+    if (ended()) push();
+  });
   push();
   return paras;
+}
+
+const normTitle = x => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+// The PDF's bookmarks, mapped to the line where each starts (by title on that page, else by the
+// destination's height, else the top of the page). Returns false when there are none.
+async function pdfOutlineMarks(pdf, pages) {
+  let outline = null;
+  try { outline = await pdf.getOutline(); } catch {}
+  if (!outline || !outline.length) return false;
+  const flat = [];
+  const walk = (items, lv) => { for (const it of items) { if (lv <= 3 && it.title) flat.push({ it, lv }); if (it.items && it.items.length) walk(it.items, lv + 1); } };
+  walk(outline, 1);
+  let n = 0;
+  for (const { it, lv } of flat) {
+    try {
+      let dest = it.dest;
+      if (typeof dest === 'string') dest = await pdf.getDestination(dest);
+      if (!Array.isArray(dest)) continue;
+      let pi = typeof dest[0] === 'number' ? dest[0] : await pdf.getPageIndex(dest[0]);
+      while (pi < pages.length && !pages[pi].length) pi++;
+      const l = pages[pi];
+      if (!l || !l.length) continue;
+      const kind = dest[1] && dest[1].name;
+      const top = kind === 'XYZ' ? dest[3] : /^FitB?H$/.test(kind || '') ? dest[2] : null;
+      const want = normTitle(it.title);
+      let line = want.length >= 3 && l.find(x => { if (x.kind) return false; const k = normTitle(x.s); return k.length >= 3 && (k.startsWith(want.slice(0, 24)) || want.startsWith(k)); });
+      const byTitle = !!line;
+      if (!line && typeof top === 'number') line = l.find(x => !x.kind && x.y <= top + 2);
+      line = line || l.find(x => !x.kind) || l[0];
+      (line.marks = line.marks || []).push(head(it.title, lv));
+      if (byTitle && line.s.trim().length <= it.title.length * 1.3 + 6) line.solo = true;
+      n++;
+    } catch {}
+  }
+  return n > 0;
+}
+
+// No bookmarks: lines in a larger font than the body text are headings (the largest size is level 1).
+function fontSizeMarks(pages) {
+  const key = h => Math.round(h * 2) / 2;
+  const chars = new Map();
+  let total = 0;
+  for (const l of pages) for (const x of l) { if (x.kind) continue; const k = key(x.h); chars.set(k, (chars.get(k) || 0) + x.s.length); total++; }
+  let body = 0, most = -1;
+  for (const [k, c] of chars) if (c > most) { most = c; body = k; }
+  // A heading is set larger and doesn't run the full width of the text (OCR often measures
+  // ordinary body lines a size or two large).
+  const widths = pages.flat().filter(x => !x.kind).map(x => x.end - x.x).sort((a, b) => a - b);
+  const full = widths[Math.floor(widths.length * 0.75)] || 1e9;
+  const big = x => !x.kind && x.h >= body * 1.18 && x.s.trim().length <= 120 && /\p{L}/u.test(x.s) && (x.end - x.x < full * 0.85 || x.h >= body * 1.5);
+  const groups = [];
+  for (const l of pages) {
+    for (let i = 0; i < l.length; i++) {
+      if (!big(l[i])) continue;
+      const g = [l[i]];
+      while (i + 1 < l.length && big(l[i + 1]) && Math.abs(l[i + 1].h - l[i].h) < 0.6 && g.length < 4) g.push(l[++i]);
+      groups.push(g);
+    }
+  }
+  // Many big lines means mixed type (a magazine, slides), not structure.
+  if (!groups.length || groups.length > Math.max(40, total * 0.15)) return;
+  const sizes = [...new Set(groups.map(g => key(g[0].h)))].sort((a, b) => b - a);
+  for (const g of groups) {
+    const title = g.map(x => x.s.trim()).join(' ');
+    g[0].marks = [head(title, Math.min(3, sizes.indexOf(key(g[0].h)) + 1))];
+    g.forEach((x, k) => { x.solo = true; if (k) x.cont = true; });
+  }
+}
+
+// EPUB table of contents: EPUB 3 nav document, else the EPUB 2 NCX. [{ file, frag, title, level }]
+function epubToc(opf, items, opfBase, xml, html, zipText) {
+  const navItem = items.find(x => /\bnav\b/.test(x.props || ''));
+  const spineToc = opf.getElementsByTagNameNS('*', 'spine')[0]?.getAttribute('toc');
+  const ncxItem = items.find(x => x.id === spineToc) || items.find(x => x.type === 'application/x-dtbncx+xml');
+  return (async () => {
+    const out = [];
+    const split = (dir, href) => { const [f, frag] = href.split('#'); return { file: resolvePath(dir, f), frag: frag ? decodeURIComponent(frag) : '' }; };
+    if (navItem) {
+      const path = resolvePath(opfBase, navItem.href), dir = path.replace(/[^/]*$/, '');
+      const text = await zipText(path);
+      if (text) {
+        let d = xml(text);
+        if (d.getElementsByTagName('parsererror').length) d = html(text);
+        const navs = [...d.getElementsByTagName('*')].filter(e => e.localName === 'nav');
+        const nav = navs.find(n => /toc/.test(n.getAttribute('epub:type') || n.getAttributeNS('http://www.idpf.org/2007/ops', 'type') || '')) || navs[0];
+        const kids = (e, name) => [...e.children].filter(c => c.localName === name);
+        const walk = (ol, lv) => {
+          for (const li of kids(ol, 'li')) {
+            const a = kids(li, 'a')[0] || li.getElementsByTagName('a')[0];
+            const t = (a || kids(li, 'span')[0] || li).textContent.replace(/\s+/g, ' ').trim();
+            if (a && a.getAttribute('href') && t) out.push({ ...split(dir, a.getAttribute('href')), title: t, level: lv });
+            for (const sub of kids(li, 'ol')) walk(sub, lv + 1);
+          }
+        };
+        if (nav) for (const ol of kids(nav, 'ol')) walk(ol, 1);
+      }
+    }
+    if (!out.length && ncxItem) {
+      const path = resolvePath(opfBase, ncxItem.href), dir = path.replace(/[^/]*$/, '');
+      const text = await zipText(path);
+      if (text) {
+        const d = xml(text);
+        const kids = (e, name) => [...e.children].filter(c => c.localName === name);
+        const walk = (el, lv) => {
+          for (const np of kids(el, 'navPoint')) {
+            const label = np.getElementsByTagNameNS('*', 'text')[0]?.textContent.replace(/\s+/g, ' ').trim();
+            const src = kids(np, 'content')[0]?.getAttribute('src');
+            if (label && src) out.push({ ...split(dir, src), title: label, level: lv });
+            walk(np, lv + 1);
+          }
+        };
+        const map = d.getElementsByTagNameNS('*', 'navMap')[0];
+        if (map) walk(map, 1);
+      }
+    }
+    return out.filter(x => x.level <= 3);
+  })();
+}
+
+function resolvePath(dir, h) {
+  const out = [];
+  for (const p of (dir + decodeURIComponent(h.split('#')[0])).split('/')) { if (p === '..') out.pop(); else if (p && p !== '.') out.push(p); }
+  return out.join('/');
 }
 
 async function readEpub(file, status) {
@@ -93,21 +240,33 @@ async function readEpub(file, status) {
   const opfPath = xml(await zip.file('META-INF/container.xml').async('text')).getElementsByTagNameNS('*', 'rootfile')[0].getAttribute('full-path');
   const base = opfPath.includes('/') ? opfPath.replace(/[^/]+$/, '') : '';
   const opf = xml(await zip.file(opfPath).async('text'));
-  const man = {};
-  for (const it of opf.getElementsByTagNameNS('*', 'item')) man[it.getAttribute('id')] = it.getAttribute('href');
-  const resolve = h => {
-    const out = [];
-    for (const p of (base + decodeURIComponent(h.split('#')[0])).split('/')) { if (p === '..') out.pop(); else if (p && p !== '.') out.push(p); }
-    return out.join('/');
-  };
+  const man = {}, items = [];
+  for (const it of opf.getElementsByTagNameNS('*', 'item')) {
+    const x = { id: it.getAttribute('id'), href: it.getAttribute('href'), props: it.getAttribute('properties'), type: it.getAttribute('media-type') };
+    man[x.id] = x.href; items.push(x);
+  }
+  const resolve = h => resolvePath(base, h);
+  const zipText = async path => { const f = zip.file(path); return f ? f.async('text') : null; };
+  const html = s => new DOMParser().parseFromString(s, 'text/html');
+  let toc = [];
+  try { toc = await epubToc(opf, items, base, xml, html, zipText); } catch {}
   const spine = [...opf.getElementsByTagNameNS('*', 'itemref')].map(r => man[r.getAttribute('idref')]).filter(Boolean);
   const paras = [];
   for (let i = 0; i < spine.length; i++) {
     status(`Reading section ${i + 1} of ${spine.length}…`);
-    const f = zip.file(resolve(spine[i]));
+    const path = resolve(spine[i]);
+    const f = zip.file(path);
     if (!f) continue;
-    const ps = htmlParas(await f.async('text'));
-    if (ps.length) paras.push(CHAPTER, ...ps);
+    // With a table of contents its entries are the outline; without one, the h1 to h3 headings are.
+    const mine = toc.filter(t => t.file === path);
+    const ps = htmlParas(await f.async('text'), { heads: !toc.length, anchors: new Set(mine.map(t => t.frag).filter(Boolean)) });
+    const at = mine.map(t => ({ t, k: t.frag && ps.anchors && ps.anchors.has(t.frag) ? ps.anchors.get(t.frag) : 0 }));
+    const out = [];
+    for (let k = 0; k <= ps.length; k++) {
+      for (const m of at) if (m.k === k) out.push(head(m.t.title, m.t.level));
+      if (k < ps.length) out.push(ps[k]);
+    }
+    if (ps.length) paras.push(CHAPTER, ...out);
   }
   return { paras, title: opf.getElementsByTagNameNS('*', 'title')[0]?.textContent?.trim() };
 }
@@ -115,8 +274,21 @@ async function readEpub(file, status) {
 async function readDocx(file, status) {
   status('Opening Word file…');
   await loadScript('mammoth.browser.min.js');
-  const r = await globalThis.mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
-  return textToParas(r.value);
+  // As HTML, so Word's heading styles become the outline.
+  const r = await globalThis.mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });
+  const ps = htmlParas(r.value);
+  return ps.some(p => typeof p === 'string') ? ps : textToParas((await globalThis.mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value);
+}
+
+// A web page's article (Readability, else the whole page). Returns { title, paras } with cleanup applied.
+export async function readPage(html, url, o, title = '') {
+  await loadScript('Readability.js');
+  const d = new DOMParser().parseFromString(html, 'text/html');
+  if (url) { const base = d.createElement('base'); base.href = url; d.head && d.head.prepend(base); }
+  let art = null;
+  try { art = new globalThis.Readability(d.cloneNode(true)).parse(); } catch {}
+  const ps = art && art.content ? htmlParas(art.content) : htmlParas(d);
+  return { title: (art && art.title) || title || d.title || '', paras: finishParas(ps, o) };
 }
 
 // Returns { title, paras } with cleanup already applied.

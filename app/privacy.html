@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cheepify privacy</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icons/icon-32.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main class="wrap prose">
+  <p><a href="./">&larr; Back to Cheepify</a></p>
+  <h1>Privacy</h1>
+  <p><b>In short: everything stays on your device. Cheepify has no accounts, no servers of its own, no analytics and no tracking.</b></p>
+  <h2>What Cheepify keeps, and where</h2>
+  <ul>
+    <li>Your readings, notes, folders, places, settings and pronunciation list are stored in your browser (or in the Chrome extension's own storage) on this device.</li>
+    <li>If you choose a library folder (Chrome or Edge on a computer, or the iPhone app), they are also written as plain files in that folder. If it's in iCloud Drive, Google Drive or Dropbox, that service syncs it, under your account with them.</li>
+    <li>Audio prepared for locked listening is kept in your browser, up to 500 MB, and removed oldest first.</li>
+    <li>Backups are files you save yourself.</li>
+  </ul>
+  <h2>What leaves your device</h2>
+  <ul>
+    <li><b>The natural voice (Kokoro):</b> the first time you play it, your browser downloads the voice model (about 90 MB) from Hugging Face and the voice library from jsDelivr, like any other web download. Nothing you read is sent; the voice runs on your device.</li>
+    <li><b>Device voices:</b> your browser's or system's own voices. Some browsers offer online voices (for example Microsoft Edge's "Natural" voices); with those, the browser sends the text to its maker to be spoken, under the browser's privacy policy.</li>
+    <li><b>Dictation:</b> where it's available, your browser's speech recognition may send audio to its maker (Chrome sends it to Google), under the browser's privacy policy.</li>
+    <li><b>Hosting:</b> the web app is served by GitHub Pages, which, like any web host, sees standard request information such as your IP address.</li>
+  </ul>
+  <h2>The Chrome extension</h2>
+  <p>The extension reads the page you're on only when you click "Add this page" or "Add selected text", or use its right-click menu item. It needs access to that page to copy its text into your library; it asks for permission to read pages the first time. It doesn't read pages on its own, and sends nothing anywhere.</p>
+  <h2>Questions</h2>
+  <p>Cheepify is open source, so you can check all of this in <a href="https://github.com/ekrash3/cheepify">the code on GitHub</a>, where you can also open an issue.</p>
+  <p class="note">Last updated 4 December 2026.</p>
+</main>
+</body>
+</html>

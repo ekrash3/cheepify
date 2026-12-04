@@ -1,12 +1,34 @@
 {
   "name": "cheepify",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Free, open-source read-aloud web app and Chrome extension.",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "npx --yes serve app -l 5173",
-    "build:ext": "node scripts/build-extension.mjs"
+    "build:ext": "node scripts/build-extension.mjs",
+    "ios": "sh scripts/fetch-kokoro-model.sh && npm run sync:ios && cap open ios",
+    "sync:ios": "cp node_modules/@capacitor/core/dist/capacitor.js app/vendor/capacitor.js && cap sync ios",
+    "fetch:kokoro": "sh scripts/fetch-kokoro-model.sh",
+    "test": "node --test tests/*.test.mjs",
+    "check": "node scripts/check.mjs",
+    "check:kokoro": "node scripts/check-kokoro.mjs",
+    "a11y": "node scripts/a11y.mjs",
+    "perf": "node scripts/perf.mjs",
+    "screenshots": "node scripts/screenshots.mjs",
+    "check:ext": "node scripts/check-extension.mjs",
+    "corpus": "node scripts/corpus.mjs"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.0.0",
+    "axe-core": "^4.14.1",
+    "playwright": "^1.65.2",
+    "puppeteer-core": "^24.43.1"
+  },
+  "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/ios": "^9.0.0"
   }
 }
