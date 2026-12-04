@@ -75,6 +75,39 @@ for (const [label, E] of Object.entries(ENGINES)) {
     await page.$eval('#excancel', e => e.click());
   });
 
+  await check('locked listening: prepare, play, highlight follows the audio, lock-screen info, cache', async () => {
+    await page.$$eval('#art span[data-i]', s => s[0].click());   // from the top
+    await page.$eval('#lockbtn', e => e.click());
+    await page.waitForSelector('#locksheet:not([hidden])');
+    assert.equal(await page.$$eval('#lkopts input', x => x.length), 4);
+    const t0 = Date.now();
+    await page.$eval('#lkgo', e => e.click());
+    await page.waitForSelector('#locksheet', { state: 'hidden', timeout: 5 * 60000 });
+    console.log(`      prepared in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    await page.waitForSelector('#lockrow:not([hidden])');
+    // Playing (if the browser blocked autoplay, play is one tap).
+    if (await page.$eval('#laudio', a => a.paused)) await page.$eval('#pp', e => e.click());
+    await page.waitForFunction(() => !document.getElementById('laudio').paused && document.getElementById('laudio').currentTime > 0.2, null, { timeout: 20000 });
+    const info = await page.evaluate(() => ({ title: navigator.mediaSession?.metadata?.title, dur: document.getElementById('laudio').duration }));
+    assert.equal(info.title, 'Kokoro check');
+    // Seek the audio to the second sentence: the highlight follows.
+    await page.evaluate(() => { const a = document.getElementById('laudio'); a.pause(); a.currentTime = a.duration * 0.55; a.dispatchEvent(new Event('timeupdate')); });
+    await page.waitForFunction(() => /1985|prices/.test(document.querySelector('#art span.cur')?.textContent || ''));
+    // Tapping a sentence seeks the audio.
+    await page.$$eval('#art span[data-i]', s => s[0].click());
+    await page.waitForFunction(() => document.getElementById('laudio').currentTime < 0.5);
+    // Stop, then prepare the same again: it comes from the cache at once.
+    await page.$eval('#lockoff', e => e.click());
+    await page.$eval('#lockbtn', e => e.click());
+    await page.waitForSelector('#locksheet:not([hidden])');
+    const t1 = Date.now();
+    await page.$eval('#lkgo', e => e.click());
+    await page.waitForSelector('#locksheet', { state: 'hidden' });
+    assert.ok(Date.now() - t1 < 3000, 'not from the cache: ' + (Date.now() - t1) + ' ms');
+    assert.match(await page.$eval('#pnote', e => e.textContent), /Prepared earlier/);
+    await page.$eval('#lockoff', e => e.click());
+  });
+
   await check('on mobile data, asks before downloading; "Use a device voice" switches', async () => {
     const p2 = await ctx.newPage();
     await p2.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true, type: 'cellular', effectiveType: '4g' } }));

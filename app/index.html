@@ -139,6 +139,17 @@
   </div>
 </div>
 
+<div class="sheet" id="locksheet" hidden>
+  <div class="sin" role="dialog" aria-modal="true" aria-labelledby="lkh">
+    <h3 id="lkh">Locked listening</h3>
+    <p>Phones stop web speech when they lock. Cheepify can prepare the audio ahead, so it plays like a podcast with the screen locked, with play, pause and skip on the lock screen.</p>
+    <fieldset class="lkopts" id="lkopts"><legend class="sr-only">How much to prepare</legend></fieldset>
+    <p class="note" id="lkvoice"></p>
+    <div class="bar big" id="lkbar" hidden><i></i></div>
+    <p class="note" id="lkstatus" aria-live="polite"></p>
+    <div class="row"><button class="pill" id="lkgo">Prepare</button><button class="ghost" id="lkcancel">Close</button></div>
+  </div>
+</div>
 <div class="sheet" id="ksheet" hidden>
   <div class="sin" role="dialog" aria-modal="true" aria-labelledby="ksh">
     <h3 id="ksh">Download the natural voice?</h3>
@@ -231,6 +242,7 @@
         <button class="ib" id="next" aria-label="Next sentence"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
         <button class="ib" id="notebtn" aria-label="Add a note here (N)" title="Add a note here (N)"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H8l-4 4zM7 8v2h10V8zm0 4v2h7v-2z"/></svg></button>
         <button class="ib" id="sleepbtn" aria-label="Sleep timer" title="Sleep timer"><svg viewBox="0 0 24 24"><path d="M14.5 3.2A9 9 0 1 0 20.8 15 7.2 7.2 0 0 1 14.5 3.2z"/></svg></button>
+        <button class="ib" id="lockbtn" hidden aria-label="Locked listening: keep playing with the phone locked" title="Locked listening"><svg viewBox="0 0 24 24"><path d="M12 3a8 8 0 0 0-8 8v6a3 3 0 0 0 3 3h1v-8H6v-1a6 6 0 0 1 12 0v1h-2v8h1a3 3 0 0 0 3-3v-6a8 8 0 0 0-8-8z"/></svg></button>
       </div>
       <div class="opts">
         <button class="ghost rate" id="rdown" aria-label="Slower">&minus;</button>
@@ -239,12 +251,14 @@
         <select id="voice" aria-label="Voice"></select>
       </div>
     </div>
+    <div class="lockrow" id="lockrow" hidden><span id="lockleft"></span><button class="ghost sm" id="lockmore" hidden>Prepare more</button><button class="ghost sm" id="lockoff">Stop</button></div>
     <div class="sleeprow" id="sleeprow" hidden><span id="sleepleft"></span><button class="ghost sm" id="sleepplus">+5 min</button><button class="ghost sm" id="sleepoff">Turn off</button></div>
     <div class="note kdebug" id="kdebug" hidden></div>
     <div class="note" id="pnote">Keep the screen on while listening. Phones pause web audio when locked.</div>
     <div class="note pnalt" id="pnalt" hidden><button class="ghost sm" id="devswitch">Use a device voice instead</button></div>
   </div>
 </div>
+<audio id="laudio" preload="auto" playsinline></audio>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

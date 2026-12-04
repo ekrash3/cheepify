@@ -4,6 +4,7 @@ import { speakable } from './speak.js';
 import * as store from './store.js';
 import { createLibrary, notesMarkdown } from './library.js';
 import { groupNotes, notebookMarkdown, readingMarkdown, notePct } from './notebook.js';
+import { planRange, estimate, sentenceAt, timeOf, renderSegment, splitParts, segKey, cacheGet, cachePut } from './locked.js';
 import { webFs, nativeFs, webFolderSupported } from './library-fs.js';
 import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, KOKORO_VOICES, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
 
@@ -487,6 +488,8 @@ function releaseLock() { try { lock && lock.release(); lock = null; } catch {} }
 function icon() { $('ppath').setAttribute('d', playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5v14l11-7z'); $('pp').setAttribute('aria-label', playing ? 'Pause' : 'Play'); updateMini(); }
 function play() {
   if (!doc) return;
+  if (lk && lkAudio.ended) exitLocked();   // past the prepared audio: carry on with the live voice
+  if (lk) { lkAudio.play().catch(e => pnote("Couldn't play the prepared audio: " + e.message)); return; }
   if (!nat && !isKokoro() && !synth) { pnote('This browser has no built-in voices. Try Chrome, Safari or Edge.'); return; }
   playing = true; icon(); grabLock();
   // Web: the natural voice downloads on the first play, then playback starts.
@@ -506,10 +509,16 @@ function play() {
   engine().setRate(effRate());
   engine().start(SP, cur);
 }
-function pause() { playing = false; icon(); releaseLock(); dev.pause(); kok && kok.pause(); nat && nat.pause(); flushPos(); }
-function stopAll() { playing = false; icon(); releaseLock(); haltAll(); if (doc) flushPos(); }
+function pause() { if (lk) lkAudio.pause(); playing = false; icon(); releaseLock(); dev.pause(); kok && kok.pause(); nat && nat.pause(); flushPos(); }
+function stopAll() { if (lk) exitLocked(); playing = false; icon(); releaseLock(); haltAll(); if (doc) flushPos(); }
 function jump(i) {
   i = Math.max(0, Math.min(i, S.length - 1));
+  // Locked listening: inside the prepared audio, seek it; outside, leave locked listening.
+  if (lk) {
+    const t = i >= lk.a && i < lk.b ? timeOf(lk.map, i) : null;
+    if (t != null) { lkAudio.currentTime = t; cur = i; mark(true); return; }
+    const was = playing; exitLocked(); if (was) { cur = i; mark(true); play(); return; }
+  }
   const was = playing;
   if (nat) { if (!was) nat.seek(i); } else { dev.stop(); kok && kok.stop(); }
   cur = i; mark(true);
@@ -665,6 +674,183 @@ $('exgo').onclick = async () => {
   exporting = null; releaseLock();
   $('exgo').hidden = false; $('exgo').textContent = 'Export again'; $('excancel').textContent = 'Close';
 };
+// ---------- locked listening (web): prepared audio that plays with the phone locked ----------
+// See locked.js. One <audio> element plays a prepared MP3; a timing map keeps the highlight in
+// step; Media Session gives lock-screen controls.
+const lkAudio = $('laudio');
+let lk = null, lkJob = null, lkNext = null;
+const LK_OPTS = [['chapter', 'The rest of this chapter'], ['15', 'The next 15 minutes'], ['30', 'The next 30 minutes'], ['60', 'The next 60 minutes']];
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// Seconds of work per second of audio, measured as Kokoro runs here (a guess until then).
+const measuredRtf = () => prefs.kRtf || (IOS ? 1.3 : 0.8);
+if (kok && !NATIVE) $('lockbtn').hidden = false;
+lkAudio.preservesPitch = true; lkAudio.webkitPreservesPitch = true;
+const lkVoice = () => prefs.voice.startsWith('k:') ? prefs.voice.slice(2) : 'af_heart';
+const sentWords = () => S.map(s => s.split(/\s+/).filter(Boolean).length);
+const fmtDur = s => s < 60 ? 'under a minute' : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min`;
+function lkPlan(mode, from = cur) {
+  const words = sentWords();
+  const r = planRange({ words, cur: from, mode: mode === 'chapter' ? 'chapter' : 'minutes', minutes: +mode, chapters: struct.chapters, stopAt: sleep && sleep.kind === 'at' ? sleep.stopAt : null });
+  // A minutes sleep timer: prepare no more than is left on it.
+  if (sleep && sleep.kind === 'min') r.b = Math.min(r.b, planRange({ words, cur: from, mode: 'minutes', minutes: Math.max(0.5, (sleep.until - Date.now()) / 60000) }).b);
+  return { ...r, est: estimate(words, r.a, r.b, measuredRtf()) };
+}
+function openLockSheet() {
+  if (!doc) return;
+  const plans = LK_OPTS.map(([m, label]) => ({ m, label, ...lkPlan(m) }));
+  // Default: the rest of the chapter if it prepares in five minutes or less, otherwise the
+  // longest stretch that does (at least 15 minutes).
+  const fits = plans.filter(p => p.est.prepSec <= 300);
+  const def = fits.find(p => p.m === 'chapter') || fits.filter(p => p.m !== 'chapter').pop() || plans[1];
+  $('lkopts').innerHTML = '<legend class="sr-only">How much to prepare</legend>' + plans.map(p => `<label><input type="radio" name="lkm" value="${p.m}"${p === def ? ' checked' : ''}> <span>${p.label}</span><span class="est">${fmtDur(p.est.audioSec)} of audio · prepares in about ${fmtDur(p.est.prepSec)}</span></label>`).join('');
+  $('lkvoice').textContent = (prefs.voice.startsWith('k:') ? `Read in ${KOKORO_VOICES.find(v => v[0] === lkVoice())?.[1] || 'Heart'}, the natural voice.` : 'Locked listening uses the natural voice (Heart), so it reads in Heart instead of your device voice.')
+    + ' Keep Cheepify open with the screen on while it prepares; prepared audio is kept, so playing it again is instant.';
+  $('lkstatus').textContent = ''; $('lkbar').hidden = true; $('lkgo').hidden = false; $('lkgo').textContent = 'Prepare'; $('lkcancel').textContent = 'Close';
+  $('locksheet').hidden = false;
+}
+// Prepares (or takes from the cache) the audio for `mode` from sentence `from`.
+async function prepareLocked(mode, from, job, onProgress = () => {}) {
+  if (!(await ensureKokoro())) throw new Error('locked listening needs the natural voice');
+  const voice = lkVoice(), { a, b } = lkPlan(mode, from);
+  const key = await segKey(doc.id, voice, SP.slice(a, b));
+  const hit = await cacheGet(key).catch(() => null);
+  if (hit) return { ...hit, a, b, mode, cached: true };
+  await loadScript('lame.min.js');
+  const seg = await renderSegment({
+    SP, a, b, paraEnd, job, onProgress, Mp3Encoder: globalThis.lamejs.Mp3Encoder,
+    gen: async texts => {
+      const t = performance.now();
+      const d = await kokoroGenerate(texts.join(' '), voice, 1);
+      const r = (performance.now() - t) / 1000 / Math.max(0.5, d.audio.length / d.sr);
+      prefs.kRtf = prefs.kRtf ? prefs.kRtf * 0.8 + r * 0.2 : r;
+      return { ...d, parts: splitParts(d.audio, d.sr, texts) };
+    },
+  });
+  savePrefs();
+  await cachePut(key, seg).catch(() => {});
+  return { ...seg, a, b, mode };
+}
+function startLocked(seg, autoplay) {
+  const wasUrl = lk && lk.url;
+  haltAll(); playing = false;
+  lk = { ...seg, url: URL.createObjectURL(seg.blob) };
+  lkAudio.src = lk.url;
+  lkAudio.playbackRate = Math.min(3, prefs.rate);
+  lkAudio.currentTime = Math.max(0, timeOf(lk.map, cur) ?? 0);
+  if (wasUrl) URL.revokeObjectURL(wasUrl);
+  setMediaSession();
+  showLockRow();
+  if (autoplay) lkAudio.play().catch(e => pnote('Tap play to start the prepared audio. (' + e.message + ')'));
+}
+function exitLocked() {
+  if (!lk) return;
+  if (lkNext && lkNext.job) lkNext.job.cancel = true;
+  lkAudio.pause();
+  URL.revokeObjectURL(lk.url);
+  lkAudio.removeAttribute('src'); lkAudio.load();
+  lk = null; lkNext = null;
+  $('lockrow').hidden = true; $('lockbtn').classList.remove('on');
+  if ('mediaSession' in navigator) for (const a of ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto', 'seekbackward', 'seekforward']) try { navigator.mediaSession.setActionHandler(a, null); } catch {}
+}
+function lockEndLabel() {
+  if (!lk) return '';
+  if (lk.b >= S.length) return 'to the end of the reading';
+  const { chapter } = outlineAt(outline, Math.max(lk.a, lk.b - 1));
+  return lk.mode === 'chapter' && chapter ? `to the end of ${chapter.title}` : `to ${pctAt(lk.b)}%`;
+}
+function showLockRow(ended) {
+  if (!lk) return;
+  $('lockrow').hidden = false; $('lockbtn').classList.add('on');
+  $('lockleft').textContent = ended ? `Locked listening: the prepared audio ended (${lockEndLabel()}).` : `Locked listening: ${fmtDur(lk.duration)} prepared, ${lockEndLabel()}. Plays with the phone locked.`;
+  $('lockmore').hidden = !(ended && lk.b < S.length);
+}
+function setMediaSession() {
+  if (!('mediaSession' in navigator) || !lk) return;
+  const { chapter } = outlineAt(outline, cur);
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: doc.title, artist: 'Cheepify', album: chapter ? chapter.title : '', artwork: [192, 512].map(n => ({ src: new URL(`icons/icon-${n}.png`, location.href).href, sizes: `${n}x${n}`, type: 'image/png' })) });
+  } catch {}
+  const seekTo = t => { lkAudio.currentTime = Math.max(0, Math.min(t, (lkAudio.duration || lk.duration) - 0.05)); };
+  const sentenceStep = d => {
+    const k = lk.map.findIndex(m => m.i === sentenceAt(lk.map, lkAudio.currentTime));
+    // "Previous" restarts the sentence if it's more than two seconds in.
+    const tgt = d < 0 && lkAudio.currentTime - lk.map[k].t > 2 ? k : k + d;
+    if (lk.map[tgt]) seekTo(lk.map[tgt].t);
+  };
+  const h = {
+    play: () => lkAudio.play(), pause: () => lkAudio.pause(),
+    previoustrack: () => sentenceStep(-1), nexttrack: () => sentenceStep(1),
+    seekbackward: e => seekTo(lkAudio.currentTime - (e.seekOffset || 15)), seekforward: e => seekTo(lkAudio.currentTime + (e.seekOffset || 15)),
+    seekto: e => seekTo(e.seekTime),
+  };
+  for (const [a, f] of Object.entries(h)) try { navigator.mediaSession.setActionHandler(a, f); } catch {}
+}
+lkAudio.addEventListener('play', () => { if (!lk) return; playing = true; icon(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
+lkAudio.addEventListener('pause', () => { if (!lk) return; playing = false; icon(); flushPos(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; });
+lkAudio.addEventListener('timeupdate', () => {
+  if (!lk) return;
+  const i = sentenceAt(lk.map, lkAudio.currentTime);
+  if (i !== cur) { cur = i; mark(!document.hidden); }
+  if (sleep && sleep.kind === 'min' && Date.now() >= sleep.until) { lkAudio.pause(); clearSleep(); pnote('The sleep timer stopped playback. Sleep well.'); }
+  // With the screen on, prepare what comes next while the last five minutes play.
+  const left = ((lkAudio.duration || lk.duration) - lkAudio.currentTime) / (lkAudio.playbackRate || 1);
+  if (!document.hidden && playing && left < 300 && lk.b < S.length && !lkNext && !sleep) {
+    const job = { cancel: false }, from = lk.b, mode = lk.mode;
+    lkNext = { job };
+    prepareLocked(mode, from, job).then(seg => { if (lkNext && lkNext.job === job) lkNext = { job, seg }; }).catch(() => { lkNext = null; });
+  }
+});
+lkAudio.addEventListener('ended', () => {
+  if (!lk) return;
+  if (lkNext && lkNext.seg) { const seg = lkNext.seg; lkNext = null; cur = seg.a; startLocked(seg, true); return; }
+  playing = false; icon();
+  cur = Math.min(lk.b, S.length - 1); mark(true); flushPos();
+  if (sleep) { clearSleep(); pnote('The sleep timer stopped playback. Sleep well.'); }
+  showLockRow(true);
+});
+document.addEventListener('visibilitychange', () => {
+  // Back from the lock screen: put the highlight where the audio is.
+  if (!document.hidden && lk) { cur = sentenceAt(lk.map, lkAudio.currentTime); mark(true); }
+});
+$('lockbtn').onclick = openLockSheet;
+$('lockoff').onclick = () => { exitLocked(); pnote(IDLE_NOTE); };
+$('lockmore').onclick = () => { if (lk) { cur = Math.min(lk.b, S.length - 1); openLockSheet(); } };
+$('lkcancel').onclick = () => { if (lkJob) lkJob.cancel = true; else $('locksheet').hidden = true; };
+$('locksheet').addEventListener('click', e => { if (e.target.id === 'locksheet' && !lkJob) $('locksheet').hidden = true; });
+// A tenth of a second of silence (WAV). Played on the Prepare tap, it lets iPhone Safari start the
+// prepared audio later without another tap (Safari only lets an element play from a user gesture).
+const SILENCE = (() => {
+  const n = 2400, b = new Uint8Array(44 + n * 2), v = new DataView(b.buffer), w = (o, s) => [...s].forEach((c, k) => b[o + k] = c.charCodeAt(0));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 24000, true); v.setUint32(28, 48000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  let s = ''; for (const x of b) s += String.fromCharCode(x); return 'data:audio/wav;base64,' + btoa(s);
+})();
+$('lkgo').onclick = async () => {
+  if (lkJob) return;
+  if (!lk) { lkAudio.src = SILENCE; lkAudio.play().catch(() => {}); }
+  const mode = ($('lkopts').querySelector('input:checked') || {}).value || 'chapter';
+  pause();
+  const job = lkJob = { cancel: false }, t0 = Date.now();
+  $('lkgo').hidden = true; $('lkcancel').textContent = 'Cancel'; $('lkbar').hidden = false;
+  $('lkstatus').textContent = 'Getting the natural voice ready…';
+  const watch = setInterval(() => { if (kState === 'loading') $('lkstatus').textContent = $('kstatus').textContent; }, 300);
+  grabLock();
+  try {
+    const seg = await prepareLocked(mode, cur, job, (done, total) => {
+      clearInterval(watch);
+      const left = (Date.now() - t0) / done * (total - done) / 1000;
+      $('lkbar').firstElementChild.style.width = (100 * done / total) + '%';
+      $('lkstatus').textContent = `Preparing sentence ${done} of ${total}${done > 3 ? ` · about ${fmtDur(left)} left` : ''}. Keep Cheepify open.`;
+    });
+    $('locksheet').hidden = true;
+    startLocked(seg, true);
+    pnote(seg.cached ? 'Prepared earlier, so it started straight away. You can lock your phone.' : 'Ready. You can lock your phone; it keeps playing.');
+  } catch (e) {
+    $('lkstatus').textContent = e.message === 'cancelled' ? 'Cancelled.' : "Couldn't prepare: " + e.message;
+    $('lkgo').hidden = false; $('lkgo').textContent = 'Try again';
+  } finally { clearInterval(watch); lkJob = null; releaseLock(); $('lkcancel').textContent = 'Close'; $('lkbar').hidden = true; }
+};
+
 $('pp').onclick = () => playing ? pause() : play();
 $('prev').onclick = () => jump(cur - 1);
 $('next').onclick = () => jump(cur + 1);
@@ -680,6 +866,7 @@ function setRate(d) {
   i = Math.max(0, Math.min(list.length - 1, i + d));
   prefs.rate = list[i]; savePrefs(); showRate();
   engine().setRate(effRate());
+  if (lk) { lkAudio.playbackRate = Math.min(3, prefs.rate); return; }
   if (playing) engine().start(SP, cur);
   if (d > 0 && prefs.rate >= engine().maxRate && engine().maxRate < 3) pnote('Kokoro tops out at 2×. Pick a device voice to go faster.');
 }
@@ -1092,6 +1279,7 @@ $('tocsheet').addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('pmenu').hidden) { closeMenu(); return; }
+  if (e.key === 'Escape' && !$('locksheet').hidden && !lkJob) { $('locksheet').hidden = true; return; }
   if (e.key === 'Escape' && !$('nb').hidden && !/TEXTAREA|INPUT/.test(e.target.tagName)) { closeNotebook(); return; }
   if (e.key === 'Escape' && !$('skipsheet').hidden) { closeSkip(); return; }
   if (e.key === 'Escape' && !$('sleepsheet').hidden) { $('sleepsheet').hidden = true; return; }

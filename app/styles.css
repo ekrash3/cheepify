@@ -108,6 +108,13 @@ article span.press{background:light-dark(#fff3a8,#5a4d00)}
 .nl .q b{font:700 13px "Atkinson Hyperlegible",sans-serif;font-style:normal;color:var(--ink);margin-right:6px}
 .nl .tx{white-space:pre-wrap;margin:4px 0;overflow-wrap:anywhere}
 .menu{display:grid;gap:8px;margin:8px 0}
+.lkopts{border:0;padding:0;margin:10px 0;display:grid;gap:6px}
+.lkopts label{display:flex;gap:10px;align-items:baseline;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
+.lkopts label:has(input:checked){border-color:var(--ink)}
+.lkopts .est{color:var(--mute);font-size:14px;margin-left:auto;text-align:end}
+.lockrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:14px}
+.lockrow #lockleft{flex:1 1 auto;color:var(--mute)}
+#lockbtn.on{background:var(--btn);color:var(--btnink)}
 .menu .ghost{text-align:start;border-radius:12px}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 /* Touch screens: a long press opens Cheepify's menu, not the system's text selection. */
