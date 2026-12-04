@@ -51,9 +51,10 @@ export function pauseAfter(text, paraEnd) {
   return 0.1;
 }
 
-// Loudness (#8): bring a sentence to a common loudness (RMS of its voiced part) instead of a fixed
-// boost, then a soft limiter for peaks. Short fades remove clicks at the joins.
-export function polish(x, sr, { targetDb = -20, maxGainDb = 12, fadeMs = 6 } = {}) {
+// Loudness (#8): bring a sentence to a common loudness (RMS of its voiced part, -16 dBFS: Kokoro's
+// raw voiced level is about -22) instead of a fixed boost, then a soft limiter for peaks. Short
+// fades remove clicks at the joins. The iPhone app does the same (Loudness in CheepifyKokoro.swift).
+export function polish(x, sr, { targetDb = -16, maxGainDb = 12, fadeMs = 6 } = {}) {
   const y = new Float32Array(x);
   let s = 0, c = 0;
   for (let k = 0; k < y.length; k++) { const a = Math.abs(y[k]); if (a > 0.01) { s += y[k] * y[k]; c++; } }

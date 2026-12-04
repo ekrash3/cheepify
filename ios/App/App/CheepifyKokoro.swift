@@ -146,17 +146,33 @@ final class KokoroEngine {
 /// Kokoro's raw output peaks around 0.35 to 0.45 of full scale, about 8 dB quieter than it could be,
 /// so the phone's volume ends up high and its hiss with it. A fixed gain (the same for every
 /// sentence, so loudness stays even) with a soft limiter for the rare peak that would clip.
+/// Loudness normalization (#8), the same as the web's `polish` in app/js/locked.js: every sentence
+/// is brought to the same loudness (RMS of its voiced samples, -16 dBFS: about the +7 dB fixed
+/// boost the maintainer liked, since Kokoro's raw voiced level is about -22 dBFS), at most +12 dB, then a
+/// soft limiter for peaks and 6 ms fades so joins don't click.
 enum Loudness {
-    static let gain: Float = 2.2      // about +7 dB
+    static let targetDb: Float = -16
+    static let maxGainDb: Float = 12
     static let knee: Float = 0.8
 
     static func apply(_ x: [Float]) -> [Float] {
-        x.map { v in
-            let y = v * gain, a = abs(y)
-            guard a > knee else { return y }
-            let over = (1 - knee) * Float(tanh(Double((a - knee) / (1 - knee))))
-            return y < 0 ? -(knee + over) : knee + over
+        guard !x.isEmpty else { return x }
+        var sum: Float = 0, count = 0
+        for v in x where abs(v) > 0.01 { sum += v * v; count += 1 }
+        var gain: Float = 1
+        if count > 0 {
+            let rms = (sum / Float(count)).squareRoot()
+            gain = min(powf(10, maxGainDb / 20), powf(10, targetDb / 20) / rms)
         }
+        var y = x.map { v -> Float in
+            let s = v * gain, a = abs(s)
+            guard a > knee else { return s }
+            let over = (1 - knee) * Float(tanh(Double((a - knee) / (1 - knee))))
+            return s < 0 ? -(knee + over) : knee + over
+        }
+        let f = min(y.count / 2, Int(KokoroEngine.sampleRate * 0.006))
+        if f > 0 { for k in 0..<f { let g = Float(k) / Float(f); y[k] *= g; y[y.count - 1 - k] *= g } }
+        return y
     }
 }
 
@@ -176,8 +192,8 @@ final class AudioCache {
     }
 
     static func key(_ text: String, sid: Int, speed: Float) -> String {
-        // "v3": audio made with the loudness gain (older cached audio is quieter).
-        let d = SHA256.hash(data: Data("v3|\(sid)|\(String(format: "%.2f", speed))|\(text)".utf8))
+        // "v4": audio made with loudness normalization (older cached audio used a fixed boost).
+        let d = SHA256.hash(data: Data("v4|\(sid)|\(String(format: "%.2f", speed))|\(text)".utf8))
         return d.prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 

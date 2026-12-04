@@ -187,6 +187,38 @@ await check('reader parity: contents, double-tap, long-press menu and skip, slee
   await page.waitForSelector('#reader:not([hidden])');
 });
 
+await check('pronunciation: from the long-press word, applied to the voice, listed in Settings', async () => {
+  if (await page.$eval('#reader', r => r.hidden)) await click('#mopen');
+  const i = await page.$$eval('#art span[data-i]', s => +s.find(e => e.textContent.startsWith('Second chapter sentence one')).dataset.i);
+  // Right-click (desktop) or long press (touch) on the word "Second".
+  const pt = await page.$eval(`#art span[data-i="${i}"]`, e => { const r = document.createRange(); r.setStart(e.firstChild, 2); r.setEnd(e.firstChild, 3); const b = r.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; });
+  if (IS.touch) {
+    await page.evaluate(async ([x, y]) => {
+      const el = document.elementFromPoint(x, y);
+      const fire = type => { const ev = new Event(type, { bubbles: true, cancelable: true }); Object.defineProperty(ev, 'touches', { value: type === 'touchend' ? [] : [{ clientX: x, clientY: y, target: el }] }); el.dispatchEvent(ev); };
+      fire('touchstart'); await new Promise(r => setTimeout(r, 650)); fire('touchend');
+    }, pt);
+  } else await page.evaluate(([x, y]) => document.elementFromPoint(x, y).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y })), pt);
+  await page.waitForSelector('#pmenu:not([hidden])');
+  assert.equal(await page.$eval('#pmpron', b => b.textContent), 'Pronunciation of “Second”…');
+  await click('#pmpron');
+  await page.waitForSelector('#pronsheet:not([hidden])');
+  assert.equal(await page.$eval('#pfrom', x => x.value), 'Second');
+  await page.fill('#pto', 'SEK-und');
+  await click('#psave');
+  await waitFor(() => /SEK-und/.test(document.getElementById('pronlist').textContent));
+  await page.evaluate(() => { window.__spoken = []; });
+  await page.$eval(`#art span[data-i="${i}"]`, e => { e.click(); e.click(); });
+  await waitFor(() => window.__spoken.length > 0);
+  await click('#pp');
+  assert.equal(await page.evaluate(() => window.__spoken[0]), 'SEK-und chapter sentence one.');
+  assert.ok(await page.$eval(`#art span[data-i="${i}"]`, e => e.textContent.startsWith('Second')), 'the reader still shows the text as written');
+  // Remove it again from Settings.
+  await click('#pronlist [data-pi]');
+  await click('#pdel');
+  await waitFor(() => !/SEK-und/.test(document.getElementById('pronlist').textContent));
+});
+
 await check('notebook: grouped notes, search, edit, delete, jump, export', async () => {
   if (await page.$eval('#reader', r => r.hidden)) await click('#mopen');
   const addNote = async (t, text) => {

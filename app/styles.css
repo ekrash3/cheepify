@@ -108,6 +108,11 @@ article span.press{background:light-dark(#fff3a8,#5a4d00)}
 .nl .q b{font:700 13px "Atkinson Hyperlegible",sans-serif;font-style:normal;color:var(--ink);margin-right:6px}
 .nl .tx{white-space:pre-wrap;margin:4px 0;overflow-wrap:anywhere}
 .menu{display:grid;gap:8px;margin:8px 0}
+.pronlist{list-style:none;margin:6px 0;padding:0}
+.pronlist li{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.pronlist li .w{font-weight:700}
+.pronlist li .s{color:var(--mute);flex:1}
+#pronsheet .field{width:100%;box-sizing:border-box;margin:4px 0 10px}
 .lkopts{border:0;padding:0;margin:10px 0;display:grid;gap:6px}
 .lkopts label{display:flex;gap:10px;align-items:baseline;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
 .lkopts label:has(input:checked){border-color:var(--ink)}

@@ -1,6 +1,6 @@
 import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure, inferOutline, outlineAt, includeSkips, excludeSentences, likeSentences, SKIP_LABEL } from './text.js';
 import { readFile, readPage, loadScript } from './importers.js';
-import { speakable } from './speak.js';
+import { speakable, applyPronunciations } from './speak.js';
 import * as store from './store.js';
 import { createLibrary, notesMarkdown } from './library.js';
 import { groupNotes, notebookMarkdown, readingMarkdown, notePct } from './notebook.js';
@@ -32,8 +32,13 @@ const cleanup = () => Object.fromEntries(Object.keys(DEFAULT_CLEANUP).map(k => [
 let lib = [], folders = [], fmode = '', pendingDel = null;
 // The library folder, when one is chosen (see "library folder" below).
 let library = null, libName = '', libBusy = false, libLast = 0;
+// The pronunciation list (#7): applied to what every voice says.
+let pron = [];
+const spk = s => speakable(applyPronunciations(s, pron));
 async function refresh() {
-  [lib, folders] = await Promise.all([store.listReadings(), store.getFolders()]);
+  let p;
+  [lib, folders, p] = await Promise.all([store.listReadings(), store.getFolders(), store.getKV('pron', [])]);
+  if (JSON.stringify(p) !== JSON.stringify(pron)) { pron = p; respeak(); renderPron(); }
   renderLib();
 }
 store.onChange(() => { refresh(); if (doc) loadNotes(); if (!$('nb').hidden) renderNotebook(); });
@@ -275,7 +280,7 @@ async function openDoc(id, paras, meta, opts = {}) {
   doc = { ...meta };
   docParas = paras;
   S = paras.flat();
-  SP = S.map(speakable);
+  SP = S.map(spk);
   if (!S.length) { setStatus('That reading is empty.', true); return; }
   renderArt(paras);
   cum = []; let w = 0; for (const s of S) { cum.push(w); w += s.split(/\s+/).length; } cum.push(w);
@@ -284,6 +289,7 @@ async function openDoc(id, paras, meta, opts = {}) {
   if (!meta.outline) { doc.outline = outline; store.patchReading(id, { outline }, true).catch(() => {}); const l = lib.find(d => d.id === id); if (l) l.outline = outline; }
   struct = structure(outline);
   paraEnd = new Set(); { let e = -1; for (const p of paras) { e += p.length; paraEnd.add(e); } }
+  if (kok) kok.paraEnd = paraEnd;
   if (!opts.attach) clearSleep();
   $('doctitle').textContent = doc.title;
   $('seek').max = Math.max(0, S.length - 1);
@@ -480,7 +486,8 @@ const nat = natp ? createNativeEngine(natp.speech, hooks) : null;
 const isKokoro = () => prefs.voice.startsWith('k:') && !!kok;
 const engine = () => nat || (isKokoro() ? kok : dev);
 const haltAll = () => { dev.stop(); kok && kok.stop(); nat && nat.stop(); };
-const effRate = () => Math.min(engine().maxRate, prefs.rate);
+// Locked listening plays prepared audio faster with pitch kept (#3), so it goes up to 3x.
+const effRate = () => Math.min(lk ? 3 : engine().maxRate, prefs.rate);
 
 let lock = null;
 async function grabLock() { if (nat) return; try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
@@ -649,23 +656,19 @@ $('exgo').onclick = async () => {
     try { if (!(await ensureKokoro())) throw new Error('the natural voice is needed for MP3 export'); } finally { clearInterval(watch); }
     await loadScript('lame.min.js');
     const { a, b, part } = exportRange();
-    const voice = $('exvoice').value, speed = +$('exspeed').value, out = [];
-    let enc = null, t0 = Date.now();
+    const voice = $('exvoice').value, speed = +$('exspeed').value, t0 = Date.now();
     $('exbar').hidden = false; grabLock();
-    for (let i = a; i < b; i++) {
-      if (job.cancel) throw new Error('cancelled');
-      const d = await kokoroGenerate(SP[i], voice, speed);
-      if (!enc) enc = new globalThis.lamejs.Mp3Encoder(1, d.sr, 64);
-      const gap = Math.round(d.sr * (paraEnd.has(i) ? 0.45 : 0.12));
-      const pcm = new Int16Array(d.audio.length + gap);
-      for (let k = 0; k < d.audio.length; k++) { const v = Math.max(-1, Math.min(1, d.audio[k])); pcm[k] = v < 0 ? v * 0x8000 : v * 0x7fff; }
-      for (let k = 0; k < pcm.length; k += 1152) { const m = enc.encodeBuffer(pcm.subarray(k, k + 1152)); if (m.length) out.push(new Uint8Array(m)); }
-      const doneN = i - a + 1, total = b - a, per = (Date.now() - t0) / doneN, mins = Math.ceil(per * (total - doneN) / 60000);
-      $('exbar').firstElementChild.style.width = (100 * doneN / total) + '%';
-      $('exstatus').textContent = `Rendering sentence ${doneN} of ${total}${doneN > 3 ? ` · about ${mins} min left` : ''}`;
-    }
-    if (enc) { const m = enc.flush(); if (m.length) out.push(new Uint8Array(m)); }
-    download(`${safeName(doc.title)}${part}.mp3`, new Blob(out, { type: 'audio/mpeg' }), 'audio/mpeg');
+    // The same pipeline as locked listening: batched calls, even loudness, punctuation pauses.
+    const seg = await renderSegment({
+      SP, a, b, paraEnd, job, Mp3Encoder: globalThis.lamejs.Mp3Encoder,
+      gen: async texts => { const d = await kokoroGenerate(texts.join(' '), voice, speed); return { ...d, parts: splitParts(d.audio, d.sr, texts) }; },
+      onProgress: (doneN, total) => {
+        const mins = Math.ceil((Date.now() - t0) / doneN * (total - doneN) / 60000);
+        $('exbar').firstElementChild.style.width = (100 * doneN / total) + '%';
+        $('exstatus').textContent = `Rendering sentence ${doneN} of ${total}${doneN > 3 ? ` · about ${mins} min left` : ''}`;
+      },
+    });
+    download(`${safeName(doc.title)}${part}.mp3`, seg.blob, 'audio/mpeg');
     $('exstatus').textContent = 'Done. Your MP3 is in your downloads.';
     }
   } catch (e) {
@@ -861,12 +864,12 @@ $('seek').addEventListener('change', e => jump(+e.target.value));
 const RATES = [0.75, 0.9, 1, 1.15, 1.25, 1.4, 1.5, 1.75, 2, 2.25, 2.5, 3];
 function showRate() { $('rate').textContent = (+effRate().toFixed(2)) + '×'; if (doc) mark(); }
 function setRate(d) {
-  const list = RATES.filter(r => r <= engine().maxRate);
+  const list = RATES.filter(r => r <= (lk ? 3 : engine().maxRate));
   let i = list.findIndex(r => r >= effRate() - 0.001); if (i < 0) i = list.length - 1;
   i = Math.max(0, Math.min(list.length - 1, i + d));
   prefs.rate = list[i]; savePrefs(); showRate();
   engine().setRate(effRate());
-  if (lk) { lkAudio.playbackRate = Math.min(3, prefs.rate); return; }
+  if (lk) { lkAudio.playbackRate = effRate(); return; }
   if (playing) engine().start(SP, cur);
   if (d > 0 && prefs.rate >= engine().maxRate && engine().maxRate < 3) pnote('Kokoro tops out at 2×. Pick a device voice to go faster.');
 }
@@ -1112,7 +1115,7 @@ let lp = null, pmAt = -1;
 $('art').addEventListener('touchstart', e => {
   const s = e.target.closest('span[data-i]'); if (!s || e.touches.length !== 1) return;
   const t = e.touches[0];
-  lp = { s, x: t.clientX, y: t.clientY, opened: false, timer: setTimeout(() => { s.classList.add('press'); lp.opened = true; noClick = Date.now() + 700; openMenu(+s.dataset.i); }, 500) };
+  lp = { s, x: t.clientX, y: t.clientY, opened: false, timer: setTimeout(() => { s.classList.add('press'); lp.opened = true; noClick = Date.now() + 700; openMenu(+s.dataset.i, lp.x, lp.y); }, 500) };
 }, { passive: true });
 $('art').addEventListener('touchmove', e => {
   if (!lp || lp.opened) return;
@@ -1125,11 +1128,28 @@ $('art').addEventListener('touchend', e => {
   if (lp.opened) e.preventDefault();
   lp = null;
 });
-$('art').addEventListener('contextmenu', e => { const s = e.target.closest('span[data-i]'); if (!s) return; e.preventDefault(); if (Date.now() < noClick) return; openMenu(+s.dataset.i); });
-function openMenu(i) {
+$('art').addEventListener('contextmenu', e => { const s = e.target.closest('span[data-i]'); if (!s) return; e.preventDefault(); if (Date.now() < noClick) return; openMenu(+s.dataset.i, e.clientX, e.clientY); });
+// The word under a point, for the menu's Pronunciation item.
+function wordAt(x, y) {
+  if (x == null) return '';
+  let node, off;
+  if (document.caretRangeFromPoint) { const r = document.caretRangeFromPoint(x, y); if (r) { node = r.startContainer; off = r.startOffset; } }
+  else if (document.caretPositionFromPoint) { const p = document.caretPositionFromPoint(x, y); if (p) { node = p.offsetNode; off = p.offset; } }
+  if (!node || node.nodeType !== 3) return '';
+  const t = node.textContent, W = /[\p{L}\p{N}'’-]/u;
+  let a = off, b = off;
+  while (a > 0 && W.test(t[a - 1])) a--;
+  while (b < t.length && W.test(t[b])) b++;
+  return t.slice(a, b).replace(/^['’-]+|['’-]+$/g, '');
+}
+let pmWord = '';
+function openMenu(i, x, y) {
   if (!doc) return;
   pmAt = i;
   const like = likeSentences(S, i).length;
+  pmWord = wordAt(x, y);
+  $('pmpron').hidden = !pmWord;
+  $('pmpron').textContent = `Pronunciation of “${pmWord}”…`;
   $('pmtext').textContent = S[i];
   $('pmskipall').hidden = like < 2;
   $('pmskipall').textContent = `Skip all like this (${like})`;
@@ -1148,6 +1168,56 @@ $('pmcopy').onclick = async () => {
   catch { $('pmcopy').textContent = "Couldn't copy"; }
 };
 $('pmskip').onclick = () => { closeMenu(); excludeIdx([pmAt]); };
+$('pmpron').onclick = () => { closeMenu(); openPron(pmWord); };
+
+// ---------- pronunciations (#7) ----------
+let pronAt = -1;
+function renderPron() {
+  $('pronlist').innerHTML = pron.length ? pron.map((p, k) => `<li><span class="w">${esc(p.from)}</span><span class="s">said “${esc(p.to)}”</span><button class="x" data-pi="${k}">Edit</button></li>`).join('') : '<li class="empty">No words yet.</li>';
+}
+// New words change what the voices say: refresh the open reading's spoken text.
+function respeak() {
+  if (!doc) return;
+  SP = S.map(spk);
+  if (kok && prefs.voice.startsWith('k:')) kok.setVoice(prefs.voice.slice(2));   // drops audio made from the old text
+  if (nat && !playing) nat.load(SP, { start: cur, title: doc.title, id: doc.id, paraEnds: [...paraEnd], open: readerOn });
+}
+function openPron(word, k = pron.findIndex(p => p.from.toLowerCase() === String(word || '').toLowerCase())) {
+  pronAt = k;
+  $('pfrom').value = k >= 0 ? pron[k].from : word || '';
+  $('pto').value = k >= 0 ? pron[k].to : '';
+  $('pdel').hidden = k < 0;
+  $('pronsheet').hidden = false;
+  (word || k >= 0 ? $('pto') : $('pfrom')).focus();
+}
+const closePron = () => { $('pronsheet').hidden = true; };
+$('pronadd').onclick = () => openPron('', -1);
+$('pronlist').addEventListener('click', e => { const b = e.target.closest('[data-pi]'); if (b) openPron('', +b.dataset.pi); });
+$('pcancel').onclick = closePron;
+$('pronsheet').addEventListener('click', e => { if (e.target.id === 'pronsheet') closePron(); });
+$('psave').onclick = async () => {
+  const from = $('pfrom').value.trim(), to = $('pto').value.trim();
+  if (!from || !to) { (from ? $('pto') : $('pfrom')).focus(); return; }
+  const list = pron.filter((p, k) => k !== pronAt && p.from.toLowerCase() !== from.toLowerCase());
+  list.push({ from, to });
+  list.sort((a, b) => a.from.localeCompare(b.from));
+  closePron();
+  await store.setPron(list);
+};
+$('pdel').onclick = async () => { const list = pron.filter((_, k) => k !== pronAt); closePron(); await store.setPron(list); };
+// Listen: the current voice says it (the natural voice once it's downloaded).
+$('pplay').onclick = async () => {
+  const text = speakable($('pto').value.trim() || $('pfrom').value.trim());
+  if (!text) return;
+  if (isKokoro() && kState === 'ready') {
+    try {
+      const d = await kokoroGenerate(text, prefs.voice.slice(2), 1);
+      const ctx = new AudioContext(), buf = ctx.createBuffer(1, d.audio.length, d.sr);
+      buf.copyToChannel(d.audio, 0); const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.start();
+      src.onended = () => ctx.close();
+    } catch {}
+  } else if (synth) { const u = new SpeechSynthesisUtterance(text); const v = allVoices.find(x => 'd:' + vkey(x) === prefs.voice); if (v) u.voice = v; synth.cancel(); synth.speak(u); }
+};
 $('pmskipall').onclick = () => { closeMenu(); excludeIdx(likeSentences(S, pmAt)); };
 
 // The same Markdown as the reading's notes.md in the library folder and the Notebook's export.
@@ -1279,6 +1349,7 @@ $('tocsheet').addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('pmenu').hidden) { closeMenu(); return; }
+  if (e.key === 'Escape' && !$('pronsheet').hidden) { closePron(); return; }
   if (e.key === 'Escape' && !$('locksheet').hidden && !lkJob) { $('locksheet').hidden = true; return; }
   if (e.key === 'Escape' && !$('nb').hidden && !/TEXTAREA|INPUT/.test(e.target.tagName)) { closeNotebook(); return; }
   if (e.key === 'Escape' && !$('skipsheet').hidden) { closeSkip(); return; }
@@ -1381,7 +1452,7 @@ if (IS_EXT) {
 for (const [k, v] of Object.entries(DEFAULT_CLEANUP)) { const id = 'o' + k[0].toUpperCase() + k.slice(1); if ($(id)) $(id).checked = v; }
 $('oShowskip').checked = prefs.showSkips;
 $('oShowskip').onchange = () => { prefs.showSkips = $('oShowskip').checked; savePrefs(); $('art').classList.toggle('noskip', !prefs.showSkips); };
-setFs(0); buildVoices(); refresh();
+setFs(0); buildVoices(); refresh(); renderPron();
 if (!IS_EXT && !NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
   // The first visit isn't cross-origin isolated until the service worker serves the page (see sw.js).

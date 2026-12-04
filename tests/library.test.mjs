@@ -21,6 +21,8 @@ function fakeStore() {
     async addNote(n) { notes.set(n.id, { ...n }); },
     async deleteNote(n) { notes.delete(n.id); },
     async setFolders(list, t) { kv.set('folders', list); kv.set('foldersT', t); },
+    async setPron(list, t) { kv.set('pron', list); kv.set('pronT', t); },
+    kv,
   };
 }
 const meta = (id, extra = {}) => ({ id, title: 'What Is Strategy?', folder: '', n: 3, words: 9, chapters: [], pos: 0, notes: 0, updated: 1, st: 1, source: 'file', url: '', created: 1, ...extra });
@@ -254,4 +256,11 @@ test('completed follows the device that changed it last', async () => {
   await a.scan();
   assert.equal(A.readings.get('r1').done, true);
   assert.equal(A.readings.get('r1').doneAt, 77);
+});
+
+test('the pronunciation list syncs like the folders list', async () => {
+  const { A, B, a, b } = devices();
+  await A.setPron([{ from: 'Bourdieu', to: 'boor-DYUH' }], 5);
+  await a.scan(); await b.scan();
+  assert.deepEqual(await B.getKV('pron'), [{ from: 'Bourdieu', to: 'boor-DYUH' }]);
 });

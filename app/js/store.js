@@ -83,6 +83,9 @@ export async function setKV(k, v) { await tx('kv', 'readwrite', s => { s.put({ k
 export const getFolders = () => getKV('folders', []);
 async function _setFolders(list, t) { await setKV('foldersT', t || Date.now()); await setKV('folders', list); }
 export async function setFolders(list) { await _setFolders(list); tell('folders'); }
+// The pronunciation list (#7), synced through library.json like the folders list.
+async function _setPron(list, t) { await setKV('pronT', t || Date.now()); await setKV('pron', list); }
+export async function setPron(list) { await _setPron(list); tell('folders'); }
 
 export async function allNotes() { return tx('notes', 'readonly', s => done(s.getAll())); }
 export async function notesFor(readingId) {
@@ -125,7 +128,7 @@ export const quiet = {
   listReadings, getTextRow, notesFor, getFolders, getKV,
   addReading: _addReading, saveText: _saveText, removeReading: _removeReading,
   patchReading: (id, f) => _patchReading(id, f), addNote: _addNote, deleteNote: _deleteNote,
-  setFolders: _setFolders,
+  setFolders: _setFolders, setPron: _setPron,
 };
 
 // Backup and restore as one JSON file.
@@ -139,8 +142,7 @@ export async function importAll(data) {
     (data.readings || []).forEach(x => r.put(x));
     (data.texts || []).forEach(x => t.put(x));
     (data.notes || []).forEach(x => n.put(x));
-    const f = (data.kv || []).find(x => x.k === 'folders');
-    if (f) k.put(f);
+    for (const key of ['folders', 'pron']) { const f = (data.kv || []).find(x => x.k === key); if (f) k.put(f); }
   });
   changed();
   return (data.readings || []).length;

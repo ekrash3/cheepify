@@ -91,3 +91,12 @@ test('section numbers and trailing zeros', () => {
   assert.equal(sp('See 2.1.1 Willingness to Pay.'), 'See two point one point one Willingness to Pay.');
   assert.equal(sp('A cost of $2.0 million and 3.50 units.'), 'A cost of two million dollars and three point five units.');
 });
+
+test('pronunciation list: whole words, any case, before normalization', async () => {
+  const { applyPronunciations, speakable } = await import('../app/js/speak.js');
+  const list = [{ from: 'Bourdieu', to: 'boor-DYUH' }, { from: 'Ghemawat', to: 'GEM-uh-wat' }, { from: 'C++', to: 'C plus plus' }];
+  assert.equal(applyPronunciations('Bourdieu and bourdieu, not Bourdieus.', list), 'boor-DYUH and boor-DYUH, not Bourdieus.');
+  assert.equal(applyPronunciations('Ghemawat (2010) uses C++.', list), 'GEM-uh-wat (2010) uses C plus plus.');
+  assert.equal(speakable(applyPronunciations('Bourdieu wrote in 1979.', list)), 'boor-DYUH wrote in nineteen seventy-nine.');
+  assert.equal(applyPronunciations('unchanged', []), 'unchanged');
+});

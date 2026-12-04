@@ -116,6 +116,19 @@ function date(m, d, y) {
   return s;
 }
 
+// Your pronunciation list (#7): whole words or phrases, any case, said as written in `to`
+// (a respelling such as "boor-DYUH"). Applied before the rest of normalization, for every voice.
+export function applyPronunciations(t, list) {
+  if (!list || !list.length) return t;
+  for (const { from, to } of list) {
+    const f = String(from || '').trim();
+    if (!f) continue;
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'giu');
+    t = t.replace(re, to);
+  }
+  return t;
+}
+
 export function speakable(t) {
   if (!t) return t;
   let s = String(t);

@@ -231,6 +231,12 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
       info = { ...info, folders: local, foldersT: localT };
       await fs.writeText('library.json', json(info));
     }
+    // The pronunciation list (#7) is per library: the newer change wins, like the folders list.
+    if (store.setPron) {
+      const lp = await store.getKV('pron', []), lpT = await store.getKV('pronT', 0);
+      if ((fresh.pronT || 0) > lpT) { await store.setPron(fresh.pron || [], fresh.pronT); changed = true; }
+      else if (lpT > (fresh.pronT || 0)) { info = { ...info, pron: lp, pronT: lpT }; await fs.writeText('library.json', json(info)); }
+    }
     // A folder removed in the app: remove its directory if nothing is left in it.
     const keep = new Set(local.map(dirName));
     for (const d of onDisk) if (!keep.has(d)) {

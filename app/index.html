@@ -82,6 +82,12 @@
       </div>
       <p class="note">Choose a folder in iCloud Drive, Google Drive or Dropbox (on the computer, any folder those apps sync) to keep your readings, places and notes the same on your phone and computer. Each reading is a folder you can open in Finder, with your notes in notes.md. Folders here are folders there: Strategy in the app is Cheepify/Strategy in Finder. Drop a PDF, EPUB or Word file into one and Cheepify adds it to that folder. Pull down on your readings to sync.</p>
     </details>
+    <details id="pronbox">
+      <summary>Pronunciations</summary>
+      <p class="note">Teach the voices names and jargon, for example Bourdieu said "boor-DYUH". Applies to every voice and every reading. You can also press and hold a word in a reading.</p>
+      <ul class="pronlist" id="pronlist"></ul>
+      <div class="row"><button class="ghost sm" id="pronadd">Add a word</button></div>
+    </details>
     <details>
       <summary>Backup</summary>
       <p class="note">Your library lives in this browser. Save a backup to move it to another device or browser.</p>
@@ -150,6 +156,17 @@
     <div class="row"><button class="pill" id="lkgo">Prepare</button><button class="ghost" id="lkcancel">Close</button></div>
   </div>
 </div>
+<div class="sheet" id="pronsheet" hidden>
+  <div class="sin" role="dialog" aria-modal="true" aria-labelledby="prh">
+    <h3 id="prh">Pronunciation</h3>
+    <label class="lbl" for="pfrom">Word or phrase</label>
+    <input class="field" id="pfrom" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label class="lbl" for="pto">Say it as</label>
+    <input class="field" id="pto" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="for example boor-DYUH">
+    <p class="note">Write it the way it sounds. Capitals stress a syllable; hyphens separate them.</p>
+    <div class="row"><button class="ghost" id="pplay">Listen</button><button class="pill" id="psave">Save</button><button class="ghost" id="pdel" hidden>Remove</button><button class="ghost" id="pcancel">Cancel</button></div>
+  </div>
+</div>
 <div class="sheet" id="ksheet" hidden>
   <div class="sin" role="dialog" aria-modal="true" aria-labelledby="ksh">
     <h3 id="ksh">Download the natural voice?</h3>
@@ -168,6 +185,7 @@
       <button class="ghost" id="pmnote">Add a note</button>
       <button class="ghost" id="pmplay">Play from here</button>
       <button class="ghost" id="pmcopy">Copy text</button>
+      <button class="ghost" id="pmpron" hidden>Pronunciation…</button>
       <button class="ghost" id="pmskip">Skip this</button>
       <button class="ghost" id="pmskipall">Skip all like this</button>
       <button class="ghost" id="pmcancel">Cancel</button>
