@@ -15,6 +15,7 @@
     "check": "node scripts/check.mjs",
     "check:kokoro": "node scripts/check-kokoro.mjs",
     "a11y": "node scripts/a11y.mjs",
+    "perf": "node scripts/perf.mjs",
     "corpus": "node scripts/corpus.mjs"
   },
   "devDependencies": {

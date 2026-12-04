@@ -1521,7 +1521,7 @@ if (!IS_EXT && !NATIVE && 'serviceWorker' in navigator && (location.protocol ===
   // otherwise it applies on the next visit.
   const t0 = Date.now();
   let touched = false;
-  ['pointerdown', 'keydown', 'change'].forEach(t => addEventListener(t, () => { touched = true; }, { once: true, capture: true }));
+  ['pointerdown', 'keydown', 'change', 'dragenter', 'drop', 'paste'].forEach(t => addEventListener(t, () => { touched = true; }, { once: true, capture: true }));
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (globalThis.crossOriginIsolated || touched || Date.now() - t0 > 4000 || doc || $('paste').value || sessionStorage.getItem('coiReload')) return;
     sessionStorage.setItem('coiReload', '1');
