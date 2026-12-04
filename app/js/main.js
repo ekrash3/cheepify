@@ -1,5 +1,6 @@
 import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure, inferOutline, outlineAt, includeSkips, excludeSentences, likeSentences, SKIP_LABEL } from './text.js';
 import { readFile, readPage, loadScript } from './importers.js';
+import { SAMPLE_TITLE, SAMPLE_TEXT } from './sample.js';
 import { speakable, applyPronunciations } from './speak.js';
 import * as store from './store.js';
 import { createLibrary, notesMarkdown } from './library.js';
@@ -254,7 +255,16 @@ async function addReading(title, paras, source, url, opts = {}) {
   if (!paras.length) { setStatus('No readable text found.', true); return; }
   const r = toReading(title, paras);
   const meta = { id: store.newId(), title: r.title, folder: opts.folder ?? $('addto').value, n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '' };
-  try { await store.addReading(meta, r.paras, r.skips); } catch (e) { setStatus('Could not save: ' + e.message, true); return; }
+  try { await store.addReading(meta, r.paras, r.skips); }
+  catch (e) {
+    setStatus(e && e.name === 'QuotaExceededError'
+      ? "This browser's storage for Cheepify is full. Remove readings you've finished (or turn on a library folder in Chrome or Edge), then try again."
+      : 'Could not save: ' + e.message, true);
+    return;
+  }
+  // Ask the browser not to clear the library when space runs low (Safari clears unused sites).
+  if (!prefs.persistAsked && navigator.storage && navigator.storage.persist) { prefs.persistAsked = true; savePrefs(); navigator.storage.persist().catch(() => {}); }
+  if (!prefs.welcomed) { prefs.welcomed = true; savePrefs(); $('welcome').hidden = true; }
   if (opts.original && library) library.mirror.original(meta.id, opts.original.name, opts.original.bytes);
   setStatus('');
   if (opts.open !== false) openDoc(meta.id, r.paras, meta, { skips: r.skips });
@@ -1366,13 +1376,24 @@ document.addEventListener('keydown', e => {
 addEventListener('pagehide', flushPos);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flushPos(); });
 
+const MAX_MB = 300;
+// Import errors in plain words: damaged, locked or scanned files, and files too big to handle.
+function importError(f, e) {
+  const kind = /\.pdf$/i.test(f.name) ? 'PDF' : /\.epub$/i.test(f.name) ? 'EPUB' : /\.docx$/i.test(f.name) ? 'Word file' : 'file';
+  if (e && /no text layer|looks like a scan/i.test(e.message || '')) return `"${f.name}" looks like scanned pages with no text in them, so there's nothing to read aloud. Run it through text recognition (OCR) first, for example Adobe Acrobat's Scan & OCR or a free OCR app, then add the result.`;
+  if (e && e.name === 'PasswordException') return `"${f.name}" is password-protected. Open it in a PDF app, save a copy without the password, and add that.`;
+  if (e && /InvalidPDF|Invalid PDF|zip|central directory|corrupted|end of data/i.test((e.name || '') + ' ' + (e.message || ''))) return `Couldn't open "${f.name}". The ${kind} may be damaged, or it isn't really a ${kind}.`;
+  return `Couldn't read "${f.name}": ${(e && e.message) || 'unknown error'}.`;
+}
 async function importFiles(files) {
   for (const f of files) {
+    if (f.size > MAX_MB * 1024 * 1024) { setStatus(`"${f.name}" is ${Math.round(f.size / 1048576)} MB. Cheepify handles files up to ${MAX_MB} MB; try splitting it, or a smaller export.`, true); continue; }
     try {
       const r = await readFile(f, cleanup(), setStatus);
+      if (!r.paras.length && /\.pdf$/i.test(f.name)) { setStatus(`"${f.name}" looks like scanned pages with no text in them, so there's nothing to read aloud. Run it through text recognition (OCR) first, for example Adobe Acrobat's Scan & OCR or a free OCR app, then add the result.`, true); continue; }
       await addReading(r.title, r.paras, 'file', '', { original: library ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null });
     }
-    catch (e) { setStatus(e.message || 'Could not read that file.', true); }
+    catch (e) { setStatus(importError(f, e), true); }
   }
 }
 $('file').onchange = e => { importFiles([...e.target.files]); e.target.value = ''; };
@@ -1452,7 +1473,16 @@ if (IS_EXT) {
 for (const [k, v] of Object.entries(DEFAULT_CLEANUP)) { const id = 'o' + k[0].toUpperCase() + k.slice(1); if ($(id)) $(id).checked = v; }
 $('oShowskip').checked = prefs.showSkips;
 $('oShowskip').onchange = () => { prefs.showSkips = $('oShowskip').checked; savePrefs(); $('art').classList.toggle('noskip', !prefs.showSkips); };
-setFs(0); buildVoices(); refresh(); renderPron();
+setFs(0); buildVoices(); refresh().then(firstRun); renderPron();
+// First visit: a welcome with the sample reading; on iPhone Safari, how to install (once each).
+function firstRun() {
+  $('welcome').hidden = !!prefs.welcomed || lib.length > 0 || IS_EXT;
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  $('a2hs').hidden = !(IOS && !NATIVE && !IS_EXT && !standalone && !prefs.a2hs);
+}
+$('a2hsok').onclick = () => { prefs.a2hs = true; savePrefs(); $('a2hs').hidden = true; };
+$('wclose').onclick = () => { prefs.welcomed = true; savePrefs(); $('welcome').hidden = true; };
+$('wsample').onclick = () => addReading(SAMPLE_TITLE, finishParas(textToParas(SAMPLE_TEXT), cleanup()), 'sample');
 if (!IS_EXT && !NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
   // The first visit isn't cross-origin isolated until the service worker serves the page (see sw.js).

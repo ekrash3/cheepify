@@ -8,7 +8,12 @@
 <meta name="theme-color" content="#17181a">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-32.png">
-<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cheepify">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="color-scheme" content="light dark">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -17,6 +22,16 @@
     <div id="ptr" class="ptr" aria-live="polite"></div>
     <h1 class="brand"><img src="icons/icon-192.png" alt="" width="46" height="46">Cheepify</h1>
     <p class="sub">Drop in a reading and press play. The current sentence stays highlighted, and your place is saved.</p>
+    <div class="card" id="a2hs" hidden role="note">
+      <p><b>Install Cheepify on your iPhone:</b> tap the Share button <svg class="ishare" viewBox="0 0 24 24" aria-label="Share" role="img"><path d="M12 3l4 4-1.4 1.4L13 6.8V15h-2V6.8L9.4 8.4 8 7zM5 10h3v2H7v8h10v-8h-1v-2h3v12H5z"/></svg> in Safari, then <b>Add to Home Screen</b>. It opens full screen and works offline.</p>
+      <button class="ghost sm" id="a2hsok">Got it</button>
+    </div>
+    <div class="card" id="welcome" hidden>
+      <h2>Welcome</h2>
+      <p>Cheepify reads PDFs, Word files, EPUBs, articles and pasted text aloud, free. Start with the two-minute sample, or add your own reading below.</p>
+      <p class="note">Everything stays on this device: no account, no tracking. <a href="privacy.html">Privacy</a></p>
+      <div class="row"><button class="pill" id="wsample">Open the sample reading</button><button class="ghost" id="wclose">No thanks</button></div>
+    </div>
 
     <div class="row ext-only" id="pagerow" hidden>
       <button class="pill" id="addpage">Add this page</button>
@@ -97,7 +112,7 @@
     <div class="libhead"><h2>Your readings</h2><button class="ghost sm" id="gonb">Notebook</button><label class="ck sm"><input type="checkbox" id="showdone"> <span id="showdonel">Show completed</span></label></div>
     <div class="fbar" id="fbar"></div>
     <ul class="lib" id="lib"></ul>
-    <p class="foot">Cheepify is free and open source. <a href="https://github.com/ekrash3/cheepify">Source on GitHub</a></p>
+    <p class="foot">Cheepify is free and open source. Everything stays on your device. <a href="privacy.html">Privacy</a> · <a href="https://github.com/ekrash3/cheepify">Source on GitHub</a></p>
   </section>
 
   <section id="nb" hidden aria-labelledby="nbh">

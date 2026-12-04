@@ -108,6 +108,10 @@ article span.press{background:light-dark(#fff3a8,#5a4d00)}
 .nl .q b{font:700 13px "Atkinson Hyperlegible",sans-serif;font-style:normal;color:var(--ink);margin-right:6px}
 .nl .tx{white-space:pre-wrap;margin:4px 0;overflow-wrap:anywhere}
 .menu{display:grid;gap:8px;margin:8px 0}
+.card{border:1px solid var(--line);background:var(--card);border-radius:16px;padding:14px 16px;margin:0 0 16px}
+.card h2{margin:0 0 6px}
+.card p{margin:0 0 10px}
+.ishare{width:18px;height:18px;vertical-align:-3px;fill:currentColor}
 .pronlist{list-style:none;margin:6px 0;padding:0}
 .pronlist li{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
 .pronlist li .w{font-weight:700}
@@ -220,3 +224,6 @@ article.noskip .sk{display:none}
 .lib li.r{transition:opacity .2s ease}
 .ghost-drag{transition:box-shadow .2s ease;transform:scale(1.02)}
 @media (prefers-reduced-motion:reduce){.lib .fold.opening > .items{animation:none}.ptr,.lib .caret .tri{transition:none}}
+.prose{padding-bottom:64px;line-height:1.6}
+.prose h2{margin:28px 0 8px}
+.prose li{margin:6px 0}

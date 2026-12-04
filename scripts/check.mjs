@@ -504,6 +504,39 @@ await check('folders: list, hold-drag to move and reorder, rename, complete', as
   assert.ok(await page.$('#lib li.fold[data-fold="Course B"]'));
 });
 
+await check('first run, install tip, import errors, offline', async () => {
+  const c3 = await b.newContext(E.ctx), p3 = await c3.newPage();
+  await p3.goto(url + '/app/index.html');
+  await p3.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => {});
+  await p3.waitForSelector('#welcome:not([hidden])');
+  // The install tip shows on iPhone Safari only, until dismissed.
+  assert.equal(await p3.$eval('#a2hs', e => !e.hidden), IS.touch, 'install tip');
+  if (IS.touch) { await p3.$eval('#a2hsok', e => e.click()); await p3.reload(); await p3.waitForSelector('#lib'); assert.equal(await p3.$eval('#a2hs', e => e.hidden), true); }
+  // Damaged and scanned PDFs get a plain explanation.
+  await p3.setInputFiles('#file', path.join(FIX, 'broken.pdf'));
+  await p3.waitForFunction(() => /broken\.pdf/.test(document.getElementById('status').textContent));
+  assert.match(await p3.$eval('#status', e => e.textContent), /Couldn't open "broken\.pdf"\. The PDF may be damaged/);
+  await p3.setInputFiles('#file', path.join(FIX, 'scanned.pdf'));
+  await p3.waitForFunction(() => /scanned\.pdf/.test(document.getElementById('status').textContent));
+  assert.match(await p3.$eval('#status', e => e.textContent), /scanned pages with no text/);
+  // The sample reading: three chapters, and the welcome goes away.
+  await p3.$eval('#wsample', e => e.click());
+  await p3.waitForSelector('#reader:not([hidden])');
+  assert.equal(await p3.$eval('#doctitle', e => e.textContent), 'Welcome to Cheepify');
+  await p3.$eval('#tocbtn', e => e.click());
+  assert.ok((await p3.$$eval('#toclist [data-k]', b => b.length)) >= 3);
+  await p3.$eval('#tocclose', e => e.click());
+  await p3.$eval('#back', e => e.click());
+  assert.equal(await p3.$eval('#welcome', e => e.hidden), true);
+  // Offline after the first load: the service worker serves the app.
+  await c3.setOffline(true);
+  await p3.reload();
+  await p3.waitForSelector('#lib li.r', { timeout: 15000 });
+  assert.ok(await p3.$eval('#lib', l => /Welcome to Cheepify/.test(l.textContent)));
+  await c3.setOffline(false);
+  await c3.close();
+});
+
 await check('no page errors', async () => { assert.deepEqual(errors, []); });
 
   await b.close();
