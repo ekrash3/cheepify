@@ -154,9 +154,11 @@ await check('library folder: saves readings, imports a dropped file, follows ano
     return all.find(d => d.title.startsWith('dropped-note'));
   });
   assert.equal(row.pos, 1); assert.equal(row.folder, 'From my phone');
-  assert.ok(await page.$$eval('#chips .chip', c => c.some(x => x.textContent.startsWith('From my phone'))), 'folder chip missing');
+  await page.waitForSelector('#lib li.fold[data-fold="From my phone"]');
 
   // Moving it back to no folder in the app moves its directory back to the top level.
+  await page.$eval('[data-tog="From my phone"]', e => e.click());
+  await page.waitForSelector(`[data-mv="${row.id}"]`);
   await page.evaluate(id => { const s = document.querySelector(`[data-mv="${id}"]`); s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true })); }, row.id);
   await page.waitForFunction(async () => {
     const lib = await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify');
@@ -164,35 +166,72 @@ await check('library folder: saves readings, imports a dropped file, follows ano
   }, { timeout: 10000 });
 });
 
-await check('folders: create, rename while syncing, and the library folder follows', async () => {
-  const tap = sel => page.waitForSelector(sel, { timeout: 5000 }).then(() => page.$eval(sel, e => e.click())).catch(async e => { throw new Error(sel + ': ' + e.message + ' fbar=' + await page.$eval('#fbar', f => f.outerHTML) + ' chips=' + await page.$eval('#chips', f => f.textContent)); });
-  const chip = t => page.$$eval('#chips .chip', (c, t) => c.some(x => x.textContent.startsWith(t)), t);
-  await tap('#chips [data-new]');
-  await page.waitForSelector('#fname', { timeout: 5000 }).catch(async e => { throw new Error('fname: fbar=' + await page.$eval('#fbar', f => f.outerHTML) + ' reader hidden=' + await page.$eval('#reader', r => r.hidden)); });
-  await page.type('#fname', 'Course A');
-  await tap('#fok');
-  await page.waitForFunction(() => [...document.querySelectorAll('#chips .chip')].some(x => x.textContent.startsWith('Course A')));
-  // Course A is selected and empty; show everything and move the dropped reading in.
-  await tap('#chips [data-f="all"]');
-  const id = await page.$eval('#lib [data-id]', b => b.dataset.id);
-  await page.evaluate(id => { const s = document.querySelector(`[data-mv="${id}"]`); s.value = 'Course A'; s.dispatchEvent(new Event('change', { bubbles: true })); }, id);
-  await tap('#chips [data-f="Course A"]');
-  await tap('#fren');
-  await page.waitForSelector('#fname', { timeout: 5000 }).catch(async e => { throw new Error('fname: fbar=' + await page.$eval('#fbar', f => f.outerHTML) + ' reader hidden=' + await page.$eval('#reader', r => r.hidden)); });
+await check('folders: list, hold-drag to move and reorder, rename while syncing', async () => {
+  const tap = sel => page.waitForSelector(sel, { timeout: 5000 }).then(() => page.$eval(sel, e => e.click()));
+  // Tall enough that the whole library is on screen, so drags don't need scrolling.
+  await page.setViewport({ width: 900, height: 3000 });
+  await page.evaluate(() => scrollTo(0, 0));
+  const order = () => page.$$eval('#lib li.fold', l => l.map(x => x.dataset.fold));
+  const center = async sel => { const r = await (await page.$(sel)).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+  // Press, hold past the 350 ms, drag in steps, release.
+  const holdDrag = async (from, to) => {
+    const [x0, y0] = await center(from);
+    await page.mouse.move(x0, y0); await page.mouse.down();
+    await new Promise(r => setTimeout(r, 450));
+    const [x1, y1] = await center(to);
+    for (let k = 1; k <= 8; k++) await page.mouse.move(x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8);
+    await page.mouse.up();
+    await new Promise(r => setTimeout(r, 450)); // taps right after a drag are swallowed on purpose
+  };
+  const folderOf = id => page.evaluate(async id => {
+    const db = await new Promise(ok => { const r = indexedDB.open('cheepify', 1); r.onsuccess = () => ok(r.result); });
+    const r = await new Promise(ok => { const q = db.transaction('readings').objectStore('readings').get(id); q.onsuccess = () => ok(q.result); });
+    db.close(); return r.folder;
+  }, id);
+  const newFolder = async name => {
+    // The library may still be settling from the previous step's sync; tap again if needed.
+    for (let k = 0; k < 3 && !(await page.$('#fname')); k++) { await tap('#lib [data-new]'); await page.waitForSelector('#fname', { timeout: 1500 }).catch(() => {}); }
+    await page.waitForSelector('#fname', { timeout: 5000 }).catch(async () => { throw new Error('new folder ' + name + ': fbar=' + await page.$eval('#fbar', f => f.outerHTML) + ' lib=' + await page.$eval('#lib', f => f.innerHTML.slice(0, 600))); });
+    await page.type('#fname', name);
+    await tap('#fok');
+    await page.waitForSelector(`#lib li.fold[data-fold="${name}"]`);
+  };
+  await newFolder('Course A');
+  await newFolder('Course Z');
+  assert.deepEqual((await order()).filter(Boolean).slice(-2), ['Course A', 'Course Z']);
+  // A reading from Unfiled (open by default) dragged onto Course A's header.
+  const id = await page.$eval('#lib li.fold[data-fold=""] li.r', r => r.dataset.r);
+  await holdDrag(`#lib li.r[data-r="${id}"] .open .t`, '#lib li.fold[data-fold="Course A"] .fhead .fn');
+  await page.waitForFunction(id => document.querySelector(`#lib li.fold[data-fold="Course A"] li.r[data-r="${id}"]`), { timeout: 5000 }, id)
+    .catch(async () => { throw new Error('reading drag: ' + await page.$eval('#lib', l => [...l.querySelectorAll('li.fold')].map(f => f.dataset.fold + ':' + f.querySelectorAll('li.r').length).join(' '))); });
+  assert.equal(await folderOf(id), 'Course A');
+  assert.equal(await page.$eval('#reader', r => r.hidden), true, 'the drag opened the reading');
+  // Course Z dragged above Course A.
+  await holdDrag('#lib li.fold[data-fold="Course Z"] .fhead .fn', '#lib li.fold[data-fold="Course A"] .fhead .fn');
+  await page.waitForFunction(() => { const o = [...document.querySelectorAll('#lib li.fold')].map(x => x.dataset.fold); return o.indexOf('Course Z') < o.indexOf('Course A'); });
+  const kvFolders = await page.evaluate(async () => {
+    const db = await new Promise(ok => { const r = indexedDB.open('cheepify', 1); r.onsuccess = () => ok(r.result); });
+    const r = await new Promise(ok => { const q = db.transaction('kv').objectStore('kv').get('folders'); q.onsuccess = () => ok(q.result); });
+    db.close(); return r.v;
+  });
+  assert.ok(kvFolders.indexOf('Course Z') < kvFolders.indexOf('Course A'), JSON.stringify(kvFolders));
+  // Rename Course A while a sync runs mid-typing.
+  await tap('#lib [data-fren="Course A"]');
+  await page.waitForSelector('#fname', { timeout: 5000 }).catch(async () => { throw new Error('rename: fbar=' + await page.$eval('#fbar', f => f.outerHTML)); });
   await page.$eval('#fname', i => { i.value = ''; });
   await page.type('#fname', 'Course');
-  // A sync or another tab changes the library mid-typing: the box must keep its text.
   await page.evaluate(() => new BroadcastChannel('cheepify').postMessage('changed'));
-  await tap('#libsync');
+  await page.$eval('#libsync', e => e.click());
   await new Promise(r => setTimeout(r, 400));
   await page.type('#fname', ' B');
   assert.equal(await page.$eval('#fname', i => i.value), 'Course B', 'typing was wiped');
   await tap('#fok');
-  await page.waitForFunction(() => [...document.querySelectorAll('#chips .chip')].some(x => x.textContent.startsWith('Course B')));
-  assert.ok(!(await chip('Course A')), 'old folder still listed');
-  // After a sync, the reading sits in Course B on disk and the old directory is gone.
+  await page.waitForSelector('#lib li.fold[data-fold="Course B"]');
+  assert.equal(await page.$('#lib li.fold[data-fold="Course A"]'), null);
+  assert.equal(await folderOf(id), 'Course B');
+  // On disk after a sync: the reading is in Course B, and Course A's directory is gone.
   await page.$eval('#libnote', e => { e.textContent = ''; });
-  await tap('#libsync');
+  await page.$eval('#libsync', e => e.click());
   await page.waitForFunction(() => /Synced/.test(document.getElementById('libnote').textContent));
   const dirs = await page.evaluate(async () => {
     const lib = await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify');
@@ -202,7 +241,20 @@ await check('folders: create, rename while syncing, and the library folder follo
   });
   assert.ok(dirs.some(d => d.startsWith('Course B/')), JSON.stringify(dirs));
   assert.ok(!dirs.some(d => d.startsWith('Course A')), JSON.stringify(dirs));
-  assert.ok(await chip('Course B') && !(await chip('Course A')), 'rename undone by the sync');
+  // Mark the reading complete: it disappears until Show completed is on.
+  await tap(`#lib [data-done="${id}"]`);
+  await page.waitForFunction(id => !document.querySelector(`#lib li.r[data-r="${id}"]`), {}, id);
+  assert.match(await page.$eval('#showdonel', e => e.textContent), /Show completed \(1\)/);
+  await page.$eval('#showdone', c => { c.checked = true; c.dispatchEvent(new Event('change')); });
+  await page.waitForSelector(`#lib li.r.done[data-r="${id}"]`);
+  await tap(`#lib [data-done="${id}"]`);
+  await page.waitForFunction(id => document.querySelector(`#lib li.r[data-r="${id}"]:not(.done)`), {}, id);
+  await page.$eval('#showdone', c => { c.checked = false; c.dispatchEvent(new Event('change')); });
+  // Delete Course Z (two taps): it goes, nothing else changes.
+  await tap('#lib [data-fdel="Course Z"]');
+  await tap('#lib [data-fdel="Course Z"]');
+  await page.waitForFunction(() => !document.querySelector('#lib li.fold[data-fold="Course Z"]'));
+  assert.ok(await page.$('#lib li.fold[data-fold="Course B"]'));
 });
 
 await check('no page errors', async () => { assert.deepEqual(errors, []); });

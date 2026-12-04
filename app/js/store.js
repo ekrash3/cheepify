@@ -37,7 +37,7 @@ let mirror = null;
 export const setMirror = m => { mirror = m; };
 const tell = (f, ...a) => { try { if (mirror) mirror[f](...a); } catch (e) { console.warn('library', e); } };
 // Fields that live in state.json; anything else about a reading lives in reading.json.
-const STATE_KEYS = new Set(['pos', 'updated', 'folder', 'title', 'st', 'notes', 'dir', 'lib']);
+const STATE_KEYS = new Set(['pos', 'updated', 'folder', 'title', 'done', 'doneAt', 'st', 'notes', 'dir', 'lib']);
 
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 export const onChange = f => { listeners.add(f); return () => listeners.delete(f); };
@@ -108,7 +108,7 @@ export async function addReading(meta, paras, skips = []) {
 export async function saveText(id, paras, skips) { await _saveText(id, paras, skips); tell('reading', id); }
 export async function patchReading(id, fields, quiet) {
   const stateOnly = Object.keys(fields).every(k => STATE_KEYS.has(k));
-  const f = ['pos', 'folder', 'title'].some(k => k in fields) ? { ...fields, st: Date.now() } : fields;
+  const f = ['pos', 'folder', 'title', 'done'].some(k => k in fields) ? { ...fields, st: Date.now() } : fields;
   await _patchReading(id, f, quiet);
   tell(stateOnly ? 'state' : 'reading', id);
 }

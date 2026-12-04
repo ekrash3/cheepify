@@ -36,62 +36,92 @@ async function refresh() {
 }
 store.onChange(() => { refresh(); if (doc) loadNotes(); });
 
+// The library is a vertical list of folders (in the order you drag them into), each with a caret
+// that shows its readings, then Unfiled. Folder rename and new-folder names are typed in #fbar.
+let fTarget = '', dragging = false, renderLater = false, justOpened = null, shownHtml = '';
+prefs.open = prefs.open || {};
 function renderFolders() {
-  const count = f => lib.filter(d => f === 'all' || (f === '' ? !d.folder : d.folder === f)).length;
-  if (prefs.folder !== 'all' && prefs.folder !== '' && !folders.includes(prefs.folder)) prefs.folder = 'all';
-  const list = [['all', 'All'], ...folders.map(f => [f, f]), ...(lib.some(d => !d.folder) && folders.length ? [['', 'Unfiled']] : [])];
-  $('chips').innerHTML = list.map(([v, l]) => `<button class="chip" data-f="${esc(v)}" aria-pressed="${prefs.folder === v}">${esc(l)}<span class="c">${count(v)}</span></button>`).join('') + '<button class="chip" data-new="1">+ New folder</button>';
-  const sel = prefs.folder !== 'all' && prefs.folder !== '';
   // While a folder name is being typed, leave the box alone: the library refreshes on every sync
   // and position save, and redrawing it would wipe the text and bounce the keyboard.
-  const editing = fmode && $('fname') && $('fbar').dataset.mode === fmode;
-  $('fbar').dataset.mode = fmode;
+  const key = fmode + '\u0000' + fTarget;
+  const editing = fmode && $('fname') && $('fbar').dataset.mode === key;
+  $('fbar').dataset.mode = fmode ? key : '';
   if (!editing) $('fbar').innerHTML = fmode
-    ? `<input id="fname" type="text" placeholder="Folder name" value="${fmode === 'rename' ? esc(prefs.folder) : ''}" maxlength="60"><button class="pill" id="fok">${fmode === 'rename' ? 'Rename' : 'Create'}</button><button class="ghost" id="fcancel">Cancel</button>`
-    : sel ? `<button class="ghost" id="fren">Rename folder</button><button class="ghost" id="fdel">${pendingDel === 'folder' ? 'Tap again to delete (readings stay)' : 'Delete folder'}</button>` : '';
+    ? `<input id="fname" type="text" placeholder="Folder name" value="${fmode === 'rename' ? esc(fTarget) : ''}" maxlength="60"><button class="pill" id="fok">${fmode === 'rename' ? 'Rename' : 'Create'}</button><button class="ghost" id="fcancel">Cancel</button>`
+    : '';
   $('addto').innerHTML = '<option value="">No folder</option>' + folders.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('');
-  $('addto').value = sel ? prefs.folder : '';
+  $('addto').value = folders.includes(prefs.addto) ? prefs.addto : '';
   if (fmode && !editing) setTimeout(() => { const i = $('fname'); if (i) { i.focus(); i.select(); } }, 0);
 }
-function renderLib() {
-  renderFolders();
-  const f = prefs.folder, shown = lib.filter(d => f === 'all' || (f === '' ? !d.folder : d.folder === f));
-  if (!shown.length) {
-    $('lib').innerHTML = `<li class="empty">${lib.length ? 'Nothing in this folder yet. Pick it under "Add to" before adding a reading, or move one here.' : 'Nothing yet. Add a reading above.'}</li>`;
-    return;
-  }
+$('addto').addEventListener('change', () => { prefs.addto = $('addto').value; savePrefs(); });
+$('showdone').addEventListener('change', () => { prefs.showDone = $('showdone').checked; savePrefs(); renderLib(); });
+function readingRow(d) {
+  const pc = Math.round(100 * (d.pos || 0) / Math.max(1, (d.n || 1) - 1)), mins = Math.max(1, Math.round((d.words || 0) / 175));
+  const bits = [`${pc}% read`, `about ${mins} min at 1×`];
+  if (d.notes) bits.push(d.notes + ' note' + (d.notes > 1 ? 's' : ''));
   const fopts = v => '<option value="">No folder</option>' + folders.map(x => `<option value="${esc(x)}"${x === v ? ' selected' : ''}>${esc(x)}</option>`).join('');
-  $('lib').innerHTML = shown.map(d => {
-    const pc = Math.round(100 * (d.pos || 0) / Math.max(1, (d.n || 1) - 1)), mins = Math.max(1, Math.round((d.words || 0) / 175));
-    const bits = [`${pc}% read`, `about ${mins} min at 1×`];
-    if (d.notes) bits.push(d.notes + ' note' + (d.notes > 1 ? 's' : ''));
-    if (f === 'all' && d.folder) bits.push(esc(d.folder));
-    return `<li><button class="open" data-id="${esc(d.id)}"><span class="t">${esc(d.title)}</span><span class="m">${bits.join(' · ')}</span><span class="bar"><i style="width:${pc}%"></i></span></button><span class="act">${folders.length ? `<select data-mv="${esc(d.id)}" aria-label="Move to folder">${fopts(d.folder || '')}</select>` : ''}<button class="x${pendingDel === d.id ? ' warn' : ''}" data-del="${esc(d.id)}">${pendingDel === d.id ? 'Sure?' : 'Remove'}</button></span></li>`;
-  }).join('');
+  if (d.done) bits.unshift('Completed');
+  return `<li class="r${d.done ? ' done' : ''}" data-r="${esc(d.id)}"><button class="open" data-id="${esc(d.id)}"><span class="t">${esc(d.title)}</span><span class="m">${bits.join(' · ')}</span><span class="bar"><i style="width:${pc}%"></i></span></button><span class="act">${folders.length ? `<select data-mv="${esc(d.id)}" aria-label="Move to folder">${fopts(folders.includes(d.folder) ? d.folder : '')}</select>` : ''}<button class="x" data-done="${esc(d.id)}">${d.done ? 'Not done' : 'Mark complete'}</button><button class="x${pendingDel === d.id ? ' warn' : ''}" data-del="${esc(d.id)}">${pendingDel === d.id ? 'Sure?' : 'Remove'}</button></span></li>`;
 }
-$('chips').addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b) return;
-  pendingDel = null;
-  if (b.dataset.new) fmode = 'new'; else { prefs.folder = b.dataset.f; fmode = ''; savePrefs(); }
-  renderLib();
-});
-$('fbar').addEventListener('click', async e => {
+function folderSection(f, items, label) {
+  // Folders start closed; Unfiled starts open, so new readings are in view.
+  const k = f || '\u0000', open = k in prefs.open ? !!prefs.open[k] : !f;
+  const del = pendingDel === 'folder:' + f;
+  return `<li class="fold${open ? ' expanded' : ''}${open && justOpened === f ? ' opening' : ''}" data-fold="${esc(f)}"><div class="fhead"${f ? ' data-drag="1"' : ''}>`
+    + `<button class="caret" data-tog="${esc(f)}" aria-expanded="${open}"><span class="tri" aria-hidden="true">›</span><span class="fn">${esc(label || f)}</span><span class="c">${items.length}</span></button>`
+    + (f ? `<button class="x" data-fren="${esc(f)}">Rename</button><button class="x${del ? ' warn' : ''}" data-fdel="${esc(f)}">${del ? 'Delete? Readings stay' : 'Delete'}</button>` : '')
+    + `</div>${open ? `<ul class="items">${items.length ? items.map(readingRow).join('') : '<li class="empty">Empty. Hold a reading and drag it here, or pick this folder under "Add to".</li>'}</ul>` : ''}</li>`;
+}
+function renderLib() {
+  if (dragging) { renderLater = true; return; }
+  renderFolders();
+  const newBtn = '<li class="newf"><button class="ghost sm" data-new="1">+ New folder</button></li>';
+  // Only touch the DOM when what's shown changed: background syncs refresh often, and a rebuild
+  // mid-tap swallows the tap and replays animations.
+  const put = html => { if (shownHtml !== html) { $('lib').innerHTML = html; shownHtml = html; } };
+  if (!lib.length && !folders.length) { put(`<li class="empty">Nothing yet. Add a reading above.</li>${newBtn}`); return; }
+  // Completed readings are hidden unless "Show completed" is on.
+  const nDone = lib.filter(d => d.done).length;
+  $('showdone').checked = !!prefs.showDone;
+  $('showdonel').textContent = nDone ? `Show completed (${nDone})` : 'Show completed';
+  const vis = prefs.showDone ? lib : lib.filter(d => !d.done);
+  const known = new Set(folders);
+  const unfiled = vis.filter(d => !d.folder || !known.has(d.folder));
+  if (!folders.length) { put((unfiled.length ? unfiled.map(readingRow).join('') : '<li class="empty">Everything here is completed. Turn on Show completed to see it.</li>') + newBtn); return; }
+  put(folders.map(f => folderSection(f, vis.filter(d => d.folder === f))).join('')
+    + (unfiled.length ? folderSection('', unfiled, 'Unfiled') : '') + newBtn);
+  justOpened = null;  // animate a folder opening once, not on every refresh
+}
+$('fbar').addEventListener('click', e => {
   const id = e.target.id;
-  if (id === 'fcancel') { fmode = ''; renderFolders(); }
-  else if (id === 'fren') { fmode = 'rename'; renderFolders(); }
+  if (id === 'fcancel') { fmode = ''; fTarget = ''; renderFolders(); }
   else if (id === 'fok') submitFolder();
-  else if (id === 'fdel') {
-    if (pendingDel !== 'folder') { pendingDel = 'folder'; renderFolders(); return; }
-    const f = prefs.folder; pendingDel = null;
-    for (const d of (await store.listReadings()).filter(d => d.folder === f)) await store.patchReading(d.id, { folder: '' }, true);
-    prefs.folder = 'all'; savePrefs();
-    folders = folders.filter(x => x !== f);
-    await store.setFolders(folders);
-  }
 });
 $('fbar').addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'fname') submitFolder();
-  if (e.key === 'Escape') { fmode = ''; renderFolders(); }
+  if (e.key === 'Escape') { fmode = ''; fTarget = ''; renderFolders(); }
+});
+// Folder headers: expand, rename, delete, new folder.
+$('lib').addEventListener('click', async e => {
+  const t = e.target.closest('[data-tog],[data-fren],[data-fdel],[data-new],[data-done]');
+  if (!t) return;
+  if (t.dataset.done) {
+    const d = lib.find(x => x.id === t.dataset.done);
+    if (d) await store.patchReading(d.id, { done: !d.done, doneAt: d.done ? 0 : Date.now() });
+    return;
+  }
+  if (t.dataset.tog != null) { const k = t.dataset.tog || '\u0000'; prefs.open[k] = !(k in prefs.open ? prefs.open[k] : !t.dataset.tog); justOpened = prefs.open[k] ? t.dataset.tog : null; savePrefs(); renderLib(); }
+  else if (t.dataset.new) { fmode = 'new'; fTarget = ''; renderFolders(); $('fbar').scrollIntoView({ block: 'nearest' }); }
+  else if (t.dataset.fren != null) { fmode = 'rename'; fTarget = t.dataset.fren; renderFolders(); $('fbar').scrollIntoView({ block: 'nearest' }); }
+  else if (t.dataset.fdel != null) {
+    const f = t.dataset.fdel;
+    if (pendingDel !== 'folder:' + f) { pendingDel = 'folder:' + f; renderLib(); return; }
+    pendingDel = null;
+    for (const d of (await store.listReadings()).filter(d => d.folder === f)) await store.patchReading(d.id, { folder: '' }, true);
+    delete prefs.open[f]; savePrefs();
+    folders = folders.filter(x => x !== f);
+    await store.setFolders(folders);
+  }
 });
 let folderBusy = false;
 async function submitFolder() {
@@ -99,7 +129,7 @@ async function submitFolder() {
   // Slashes and the like can't be in a folder name on disk (the library folder mirrors these).
   const name = ($('fname').value || '').replace(/[\/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
   if (!name) return;
-  const old = fmode === 'rename' ? prefs.folder : null;
+  const old = fmode === 'rename' ? fTarget : null;
   if (name !== old && folders.some(f => f.toLowerCase() === name.toLowerCase())) { setStatus(`There's already a folder called ${name}.`, true); return; }
   folderBusy = true;
   try {
@@ -108,14 +138,96 @@ async function submitFolder() {
         // Fresh list: `lib` can be a moment behind a sync.
         for (const d of (await store.listReadings()).filter(d => d.folder === old)) await store.patchReading(d.id, { folder: name }, true);
         folders = folders.map(f => f === old ? name : f);
-        prefs.folder = name;
+        if (prefs.open[old]) { prefs.open[name] = true; delete prefs.open[old]; }
+        if (prefs.addto === old) prefs.addto = name;
         await store.setFolders(folders);
       }
-    } else { folders = [...folders, name]; prefs.folder = name; await store.setFolders(folders); }
+    } else { folders = [...folders, name]; prefs.open[name] = true; await store.setFolders(folders); }
     setStatus('');
   } catch (e) { setStatus('Could not save the folder: ' + (e.message || e), true); }
   folderBusy = false;
-  fmode = ''; savePrefs(); await refresh();
+  fmode = ''; fTarget = ''; savePrefs(); await refresh();
+}
+// Hold (450 ms, finger still), then drag: a folder header to reorder folders, a reading onto a folder to move it there.
+{
+  const L = $('lib');
+  let hold = null, drag = null, suppress = 0;
+  const clearMarks = () => L.querySelectorAll('.drop,.ins-before,.ins-after').forEach(x => x.classList.remove('drop', 'ins-before', 'ins-after'));
+  function start(x, y, target) {
+    if (target.closest('select,input,[data-del],[data-done],[data-fren],[data-fdel],[data-new]')) return;
+    const fh = target.closest('.fhead[data-drag]'), r = target.closest('li.r');
+    if (!fh && !r) return;
+    const el = fh ? fh.closest('li.fold') : r;
+    hold = { x, y, el, kind: fh ? 'folder' : 'reading', t: setTimeout(() => begin(), 450) };
+  }
+  function begin() {
+    const { el, kind, y } = hold; hold = null;
+    const src = kind === 'folder' ? el.querySelector('.fhead') : el;
+    const rect = src.getBoundingClientRect();
+    const ghost = src.cloneNode(true);
+    ghost.classList.add('ghost-drag');
+    Object.assign(ghost.style, { left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px' });
+    document.body.appendChild(ghost);
+    el.classList.add('dragging');
+    drag = { el, kind, ghost, dy: y - rect.top, id: kind === 'reading' ? el.dataset.r : el.dataset.fold, target: null };
+    dragging = true;
+    if (navigator.vibrate) navigator.vibrate(10);
+  }
+  function move(x, y) {
+    if (hold && Math.hypot(x - hold.x, y - hold.y) > 10) { clearTimeout(hold.t); hold = null; }
+    if (!drag) return false;
+    drag.ghost.style.top = (y - drag.dy) + 'px';
+    if (y < 70) scrollBy(0, -14); else if (y > innerHeight - 70) scrollBy(0, 14);
+    clearMarks();
+    if (drag.kind === 'reading') {
+      const under = document.elementFromPoint(x, y);
+      const fold = under && under.closest('#lib li.fold');
+      drag.target = fold ? fold.dataset.fold : null;
+      if (fold) fold.classList.add('drop');
+    } else {
+      const folds = [...L.querySelectorAll('li.fold')].filter(f => f.dataset.fold && f !== drag.el);
+      let idx = folds.length;
+      for (let i = 0; i < folds.length; i++) {
+        const r = folds[i].querySelector('.fhead').getBoundingClientRect();
+        if (y < r.top + r.height / 2) { idx = i; break; }
+      }
+      drag.target = idx;
+      if (folds[idx]) folds[idx].classList.add('ins-before'); else if (folds.length) folds[folds.length - 1].classList.add('ins-after');
+    }
+    return true;
+  }
+  async function end() {
+    if (hold) { clearTimeout(hold.t); hold = null; }
+    if (!drag) return;
+    const d = drag; drag = null; suppress = Date.now();
+    d.ghost.remove(); d.el.classList.remove('dragging'); clearMarks();
+    try {
+      if (d.kind === 'reading' && d.target != null) {
+        const cur = lib.find(x => x.id === d.id), to = d.target;
+        if (cur && (folders.includes(cur.folder) ? cur.folder : '') !== to) {
+          if (to) { prefs.open[to] = true; savePrefs(); }
+          cur.folder = to;
+          await store.patchReading(d.id, { folder: to });
+        }
+      } else if (d.kind === 'folder' && d.target != null) {
+        const order = folders.filter(f => f !== d.id);
+        order.splice(d.target, 0, d.id);
+        if (order.join('\n') !== folders.join('\n')) { folders = order; await store.setFolders(order); }
+      }
+    } finally {
+      dragging = false;
+      if (renderLater) { renderLater = false; await refresh(); } else renderLib();
+    }
+  }
+  L.addEventListener('touchstart', e => { if (e.touches.length === 1) start(e.touches[0].clientX, e.touches[0].clientY, e.target); }, { passive: true });
+  L.addEventListener('touchmove', e => { if (move(e.touches[0].clientX, e.touches[0].clientY)) e.preventDefault(); }, { passive: false });
+  L.addEventListener('touchend', end);
+  L.addEventListener('touchcancel', end);
+  L.addEventListener('mousedown', e => { if (e.button === 0) start(e.clientX, e.clientY, e.target); });
+  addEventListener('mousemove', e => { if (move(e.clientX, e.clientY)) e.preventDefault(); });
+  addEventListener('mouseup', end);
+  L.addEventListener('click', e => { if (Date.now() - suppress < 400) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  L.addEventListener('contextmenu', e => { if (hold || drag) e.preventDefault(); });
 }
 $('lib').addEventListener('click', async e => {
   const o = e.target.closest('[data-id]'), x = e.target.closest('[data-del]');
@@ -1081,29 +1193,44 @@ if (!NATIVE) document.addEventListener('visibilitychange', () => { if (!document
 startLibrary();
 
 // Pull down on the library to sync: shared items (iPhone) and the library folder.
+// The pill follows the finger with resistance (half the distance, easing off), needs a deliberate
+// pull to arm, and springs back when let go.
 {
   const H = $('home'), P = $('ptr');
-  let y0 = null, dy = 0, busy = false;
+  const ARM = 110;   // finger travel, in px, that arms a sync
+  let y0 = null, dy = 0, busy = false, armed = false;
   const atTop = () => (document.scrollingElement || document.documentElement).scrollTop <= 0;
-  const show = (t, d) => { P.textContent = t; P.style.transform = `translate(-50%, ${Math.min(d, 60) - 50}px)`; P.style.opacity = Math.min(1, d / 60); };
-  H.addEventListener('touchstart', e => { y0 = !busy && !readerOn && e.touches.length === 1 && atTop() ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  const place = (d, track) => {
+    const pull = 60 * (1 - Math.exp(-d / 120));          // 0 to about 60px, slowing as it goes
+    P.style.transition = track ? 'none' : '';
+    P.style.transform = `translate(-50%, ${pull - 50}px)`;
+    P.style.opacity = String(Math.min(1, d / 50));
+  };
+  const hide = () => { P.style.transition = ''; P.style.transform = 'translate(-50%, -50px)'; P.style.opacity = '0'; };
+  H.addEventListener('touchstart', e => { y0 = !busy && !dragging && !readerOn && e.touches.length === 1 && atTop() ? e.touches[0].clientY : null; dy = 0; armed = false; }, { passive: true });
   H.addEventListener('touchmove', e => {
     if (y0 == null) return;
+    if (dragging) { y0 = null; hide(); return; }
     dy = e.touches[0].clientY - y0;
-    if (dy <= 0 || !atTop()) { dy = 0; P.style.opacity = 0; return; }
-    show(dy > 70 ? 'Release to sync' : 'Pull to sync', dy);
+    if (dy < 0 || !atTop()) { y0 = null; dy = 0; hide(); return; }   // scrolling, not pulling
+    if (dy <= 8) { hide(); return; }
+    const now = dy > ARM;
+    if (now !== armed && navigator.vibrate) navigator.vibrate(8);
+    armed = now;
+    P.textContent = armed ? 'Release to sync' : 'Pull to sync';
+    place(dy, true);
   }, { passive: true });
   H.addEventListener('touchend', async () => {
     if (y0 == null) return;
     y0 = null;
-    if (dy <= 70) { P.style.opacity = 0; return; }
-    busy = true; show('Syncing…', 80);
+    if (!armed) { hide(); return; }
+    busy = true; P.textContent = 'Syncing…'; place(ARM * 2, false);
     try {
       if (nat) { const n = await importInbox(); if (!n) await resync(); }
       if (library) await syncLibrary(true); else await refresh();
     } finally {
-      show(library ? 'Synced' : 'Up to date', 80);
-      setTimeout(() => { P.style.opacity = 0; busy = false; }, 700);
+      P.textContent = library ? 'Synced' : 'Up to date';
+      setTimeout(() => { hide(); busy = false; }, 800);
     }
   });
 }

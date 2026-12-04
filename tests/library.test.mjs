@@ -244,3 +244,14 @@ test('a reading moved in the app wins over its old location even without the deb
   assert.equal(A.readings.get('r1').folder, '');
   assert.ok(fs.files.has('What Is Strategy/reading.json'));
 });
+
+test('completed follows the device that changed it last', async () => {
+  const { A, B, a, b } = devices();
+  await A.addReading(meta('r1'), paras, []);
+  await a.scan(); await b.scan();
+  await B.patchReading('r1', { done: true, doneAt: 77, st: 9e12 });
+  await b.mirror.state('r1', true);
+  await a.scan();
+  assert.equal(A.readings.get('r1').done, true);
+  assert.equal(A.readings.get('r1').doneAt, 77);
+});

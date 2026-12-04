@@ -35,7 +35,7 @@ export function readingDoc(meta, paras, skips) {
 }
 // What state.json holds: small and written often. `st` orders changes across devices.
 export function stateDoc(meta, device) {
-  return { pos: meta.pos || 0, folder: meta.folder || '', title: meta.title, updated: meta.updated || 0, st: meta.st || 0, device: device || '' };
+  return { pos: meta.pos || 0, folder: meta.folder || '', title: meta.title, done: !!meta.done, doneAt: meta.doneAt || 0, updated: meta.updated || 0, st: meta.st || 0, device: device || '' };
 }
 
 const noteRow = n => ({ id: n.id, at: n.at, quote: n.quote, text: n.text, created: n.created, t: n.t || n.created });
@@ -190,7 +190,7 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
     const remote = parse(await fs.read(path));
     if (remote && (remote.st || 0) > (m.st || 0)) {
       const f = {};
-      for (const k of ['pos', 'title', 'updated', 'st']) if (remote[k] !== undefined && remote[k] !== m[k]) f[k] = remote[k];
+      for (const k of ['pos', 'title', 'done', 'doneAt', 'updated', 'st']) if (remote[k] !== undefined && remote[k] !== m[k]) f[k] = remote[k];
       if (Object.keys(f).length) { await store.patchReading(m.id, f); return true; }
       return false;
     }
@@ -205,7 +205,7 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
     const st = parse(await fs.read(`${dir}/state.json`)) || {};
     const lib = await libInfo();
     const meta = { id: rj.id, title: st.title || rj.title, folder, n: rj.n, words: rj.words, chapters: rj.chapters, outline: rj.outline,
-      pos: st.pos || 0, notes: 0, updated: st.updated || rj.created || now(), st: st.st || 0, source: rj.source || '', url: rj.url || '', created: rj.created, dir, lib: lib.id };
+      pos: st.pos || 0, done: !!st.done, doneAt: st.doneAt || 0, notes: 0, updated: st.updated || rj.created || now(), st: st.st || 0, source: rj.source || '', url: rj.url || '', created: rj.created, dir, lib: lib.id };
     await store.addReading(meta, rj.paras, rj.skips || []);
     const nj = parse(await fs.read(`${dir}/notes.json`));
     for (const n of (nj && nj.notes) || []) await store.addNote({ ...n, readingId: meta.id });

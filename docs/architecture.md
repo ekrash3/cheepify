@@ -30,7 +30,8 @@ The UI, library, importers, cleanup, notes, folders and sleep timer are all the 
 
 ### Data model
 
-- Reading metadata: `{ id, title, folder, n (sentences), words, chapters, outline, pos, notes (count), updated, source, url }`.
+- Reading metadata: `{ id, title, folder, n (sentences), words, chapters, outline, pos, done, doneAt, notes (count), updated, source, url }`. `done` (Mark complete) hides it unless Show completed is on; it syncs through state.json like the position.
+- Library screen: folders in the order of the `folders` list (hold a folder header and drag to reorder; the order syncs through library.json), each collapsible (open state is per device, in prefs), then Unfiled. Hold a reading and drag it onto a folder to move it.
 - Text: `paras`, an array of paragraphs, each an array of sentences, plus `skips`. The sentence index is the universal position: highlighting, saved position, notes, sleep stops, export ranges and native playback all use it.
 - Skipped text: `{ at, kind, text }` for a block shown before sentence `at` (footnote, caption, figure, table, equation, linenum, header, margin, references), or `{ at, off, kind, text }` for an inline bit at character `off` of sentence `at` (cite, footnum). Skipped text never gets a sentence index, so playback and native never see it. Including it (`includeSkips`) inserts the sentences and shifts notes, the saved position, the outline and chapters; the native player is reloaded. Each kind maps to a Cleanup option (`SKIP_OPTION`); with the option off, importers' skipped blocks are read as ordinary text.
 - Spoken text: `main.js` keeps `S` (as shown) and `SP = S.map(speakable)`; every engine and export gets `SP`.
