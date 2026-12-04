@@ -129,7 +129,7 @@ final class KokoroEngine {
         }
         guard let tts = tts else { return [] }
         let t0 = CFAbsoluteTimeGetCurrent()
-        let samples = tts.generate(text: text, sid: sid, speed: max(0.7, min(2.0, speed))).samples
+        let samples = Deharsh.apply(tts.generate(text: text, sid: sid, speed: max(0.7, min(2.0, speed))).samples)
         let audio = Double(samples.count) / Self.sampleRate
         if audio > 0.3 {
             let r = (CFAbsoluteTimeGetCurrent() - t0) / audio
@@ -140,6 +140,36 @@ final class KokoroEngine {
             #endif
         }
         return samples
+    }
+}
+
+/// The int8 Kokoro model puts a hiss above real speech: its strongest high-frequency energy sits at
+/// 9 to 12 kHz, where "s" sounds don't reach (they live around 4 to 8 kHz). It is heard as harsh,
+/// odd sibilance. An 8th-order Butterworth low-pass at 9 kHz (four biquads) cuts that band by about
+/// 16 dB and leaves speech untouched. Applied to every generated sentence, so playback, the cache
+/// and MP3 export all agree. Measured on the Mac with the same model (docs/learnings.md).
+enum Deharsh {
+    static let cutoff = 9000.0
+    /// Q of each section of an 8th-order Butterworth.
+    private static let qs = [0.50980, 0.60134, 0.89998, 2.56292]
+    private static let sections: [(b0: Float, b1: Float, b2: Float, a1: Float, a2: Float)] = qs.map { q in
+        let w = 2 * Double.pi * cutoff / KokoroEngine.sampleRate, c = cos(w), al = sin(w) / (2 * q), a0 = 1 + al
+        return (Float((1 - c) / 2 / a0), Float((1 - c) / a0), Float((1 - c) / 2 / a0), Float(-2 * c / a0), Float((1 - al) / a0))
+    }
+
+    static func apply(_ x: [Float]) -> [Float] {
+        guard !x.isEmpty else { return x }
+        var y = x
+        for s in sections {
+            var x1: Float = 0, x2: Float = 0, y1: Float = 0, y2: Float = 0
+            for i in 0..<y.count {
+                let v = y[i]
+                let out = s.b0 * v + s.b1 * x1 + s.b2 * x2 - s.a1 * y1 - s.a2 * y2
+                x2 = x1; x1 = v; y2 = y1; y1 = out
+                y[i] = out
+            }
+        }
+        return y
     }
 }
 
@@ -159,7 +189,8 @@ final class AudioCache {
     }
 
     static func key(_ text: String, sid: Int, speed: Float) -> String {
-        let d = SHA256.hash(data: Data("\(sid)|\(String(format: "%.2f", speed))|\(text)".utf8))
+        // "v2": audio made after the de-harsh filter (older cached audio has the hiss).
+        let d = SHA256.hash(data: Data("v2|\(sid)|\(String(format: "%.2f", speed))|\(text)".utf8))
         return d.prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
