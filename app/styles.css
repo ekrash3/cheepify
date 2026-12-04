@@ -19,6 +19,7 @@ button{cursor:pointer}
 .drop.on{border-color:var(--ink)}
 .drop strong{font-size:19px}
 .pill{min-height:44px;padding:0 20px;border-radius:999px;border:0;background:var(--btn);color:var(--btnink);font-weight:700}
+.pill.sm{min-height:36px;padding:0 14px;font-size:14px}
 .ghost{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:transparent}
 .or{color:var(--mute);text-align:center;margin:18px 0 10px;font-size:14px}
 textarea{width:100%;min-height:120px;font-size:16px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);resize:vertical}
@@ -164,6 +165,27 @@ article.noskip .sk{display:none}
 .lib li.r{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .lib li.newf{padding:14px 0}
 .libhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.libhead #gonb{margin-left:auto}
+.nbtop{display:flex;align-items:center;gap:12px;margin:8px 0}
+.nbtop h2{margin:0}
+.nbtools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0 4px}
+.nbtools input{flex:1 1 200px;min-height:44px;font-size:16px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg)}
+.nbtools select{min-height:44px;font-size:15px;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:0 10px;max-width:180px}
+.nbfold{margin:18px 0 6px}
+.nbfold > h3{display:flex;align-items:center;gap:8px;font:600 18px/1.3 Literata,Georgia,serif;margin:0 0 4px}
+.nbread{border-top:1px solid var(--line);padding:8px 0}
+.nbread > h4{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:16px}
+.nbread > h4 .lnk{background:none;border:0;padding:0;font:inherit;font-weight:700;text-align:start;color:var(--ink);text-decoration:underline;text-underline-offset:3px;min-height:36px}
+.nbread .c{color:var(--mute);font-weight:400;font-size:14px}
+.nbread h4 .x,.nbfold h3 .x{margin-left:auto}
+.nblist{list-style:none;margin:0;padding:0 0 0 12px}
+.nblist li{padding:8px 0;border-bottom:1px dashed var(--line)}
+.nblist li:last-child{border-bottom:0}
+.nblist .q{display:block;text-align:start;background:none;border:0;padding:4px 0;color:var(--mute);font:inherit;font-size:15px;min-height:36px}
+.nblist .q b{color:var(--ink);margin-right:6px}
+.nblist .tx{white-space:pre-wrap;margin:2px 0}
+.nblist .nm{display:flex;gap:4px;align-items:center;color:var(--mute);font-size:13px}
+.nblist textarea{width:100%;min-height:88px;font:inherit;font-size:16px;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:10px;box-sizing:border-box}
 .libhead .ck.sm{font-size:14px;color:var(--mute);display:flex;align-items:center;gap:6px;min-height:44px}
 .lib li.r.done .t{color:var(--mute)}
 .lib li.r.done .t::before{content:"✓ ";color:var(--ink)}

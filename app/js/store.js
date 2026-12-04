@@ -84,6 +84,7 @@ export const getFolders = () => getKV('folders', []);
 async function _setFolders(list, t) { await setKV('foldersT', t || Date.now()); await setKV('folders', list); }
 export async function setFolders(list) { await _setFolders(list); tell('folders'); }
 
+export async function allNotes() { return tx('notes', 'readonly', s => done(s.getAll())); }
 export async function notesFor(readingId) {
   const l = await tx('notes', 'readonly', s => done(s.index('readingId').getAll(readingId)));
   return l.sort((a, b) => a.at - b.at || a.created - b.created);

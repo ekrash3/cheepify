@@ -87,10 +87,21 @@
       <div class="row"><button class="ghost" id="export">Save backup</button><label class="ghost as-btn" for="importf">Restore backup</label><input id="importf" type="file" accept=".json,application/json" hidden></div>
     </details>
 
-    <div class="libhead"><h2>Your readings</h2><label class="ck sm"><input type="checkbox" id="showdone"> <span id="showdonel">Show completed</span></label></div>
+    <div class="libhead"><h2>Your readings</h2><button class="ghost sm" id="gonb">Notebook</button><label class="ck sm"><input type="checkbox" id="showdone"> <span id="showdonel">Show completed</span></label></div>
     <div class="fbar" id="fbar"></div>
     <ul class="lib" id="lib"></ul>
     <p class="foot">Cheepify is free and open source. <a href="https://github.com/ekrash3/cheepify">Source on GitHub</a></p>
+  </section>
+
+  <section id="nb" hidden aria-labelledby="nbh">
+    <div class="nbtop"><button class="ghost" id="nbback">&larr; Readings</button><h2 id="nbh">Notebook</h2></div>
+    <div class="nbtools">
+      <input id="nbq" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off">
+      <select id="nbf" aria-label="Show notes from"></select>
+      <button class="ghost" id="nbexp">Export</button>
+    </div>
+    <p class="note" id="nbcount" aria-live="polite"></p>
+    <div id="nblist"></div>
   </section>
 
   <section id="reader" hidden>

@@ -183,6 +183,55 @@ await check('reader parity: contents, double-tap, long-press menu and skip, slee
   await page.waitForSelector('#reader:not([hidden])');
 });
 
+await check('notebook: grouped notes, search, edit, delete, jump, export', async () => {
+  if (await page.$eval('#reader', r => r.hidden)) await click('#mopen');
+  const addNote = async (t, text) => {
+    const i = await page.$$eval('#art span[data-i]', (s, t) => +s.find(e => e.textContent.includes(t)).dataset.i, t);
+    await page.$eval(`#art span[data-i="${i}"]`, e => e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    await click('#pmnote');
+    await page.waitForSelector('#sheet:not([hidden])');
+    await page.fill('#ntext', text);
+    await click('#nsave');
+    await page.waitForSelector('#sheet', { state: 'hidden' });
+  };
+  await addNote('Third chapter sentence two', 'remember the third');
+  await addNote('First chapter sentence one', 'opening thought');
+  await click('#back');
+  await click('#gonb');
+  await page.waitForSelector('#nb:not([hidden])');
+  await waitFor(() => document.querySelectorAll('#nblist li[data-n]').length === 2);
+  assert.deepEqual(await page.$$eval('#nblist .tx', t => t.map(x => x.textContent)), ['opening thought', 'remember the third'], 'notes in reading order');
+  assert.ok(await page.$eval('#nblist', l => /Parity/.test(l.textContent)));
+  // Search.
+  await page.fill('#nbq', 'third');
+  await waitFor(() => document.querySelectorAll('#nblist li[data-n]').length === 1);
+  await page.fill('#nbq', '');
+  await waitFor(() => document.querySelectorAll('#nblist li[data-n]').length === 2);
+  // Edit, then a library change mid-edit must not wipe the box.
+  await page.$$eval('#nblist [data-nbe]', b => b[0].click());
+  await page.waitForSelector('#nblist textarea');
+  await page.fill('#nblist textarea', 'opening thought, revised');
+  await page.evaluate(() => new BroadcastChannel('cheepify').postMessage('changed'));
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(await page.$eval('#nblist textarea', t => t.value), 'opening thought, revised');
+  await click('#nblist [data-nbs]');
+  await waitFor(() => [...document.querySelectorAll('#nblist .tx')].some(t => t.textContent === 'opening thought, revised'));
+  // Export everything as Markdown.
+  const [dl] = await Promise.all([page.waitForEvent('download'), click('#nbexp')]);
+  const md = await (await import('node:fs/promises')).readFile(await dl.path(), 'utf8');
+  assert.match(md, /^# Cheepify notebook/);
+  assert.match(md, /### Parity[\s\S]*opening thought, revised[\s\S]*remember the third/);
+  // Delete (two taps).
+  await page.$$eval('#nblist [data-nbd]', b => b[1].click());
+  await page.$$eval('#nblist [data-nbd]', b => b[1].click());
+  await waitFor(() => document.querySelectorAll('#nblist li[data-n]').length === 1);
+  // Tap a note: the reading opens at that sentence.
+  await click('#nblist [data-nbj]');
+  await page.waitForSelector('#reader:not([hidden])');
+  await waitFor(() => /First chapter sentence one/.test(document.querySelector('#art span.cur')?.textContent || ''));
+  assert.equal(await page.$eval('#nb', n => n.hidden), true);
+});
+
 // The library folder, with the browser's private file system standing in for a picked folder
 // (same FileSystemDirectoryHandle API, no picker needed).
 await check('library folder (Chromium): saves readings, imports a dropped file, follows another device', async () => {

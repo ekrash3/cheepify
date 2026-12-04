@@ -2,7 +2,8 @@ import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, struct
 import { readFile, readPage, loadScript } from './importers.js';
 import { speakable } from './speak.js';
 import * as store from './store.js';
-import { createLibrary } from './library.js';
+import { createLibrary, notesMarkdown } from './library.js';
+import { groupNotes, notebookMarkdown, readingMarkdown, notePct } from './notebook.js';
 import { webFs, nativeFs, webFolderSupported } from './library-fs.js';
 import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, KOKORO_VOICES, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
 
@@ -34,7 +35,7 @@ async function refresh() {
   [lib, folders] = await Promise.all([store.listReadings(), store.getFolders()]);
   renderLib();
 }
-store.onChange(() => { refresh(); if (doc) loadNotes(); });
+store.onChange(() => { refresh(); if (doc) loadNotes(); if (!$('nb').hidden) renderNotebook(); });
 
 // The library is a vertical list of folders (in the order you drag them into), each with a caret
 // that shows its readings, then Unfiled. Folder rename and new-folder names are typed in #fbar.
@@ -382,7 +383,7 @@ async function applyText(r) {
 
 function showReader() {
   readerOn = true;
-  $('home').hidden = true; $('reader').hidden = false; $('player').hidden = false; $('mini').hidden = true;
+  $('nb').hidden = true; $('home').hidden = true; $('reader').hidden = false; $('player').hidden = false; $('mini').hidden = true;
   if (nat && doc) nat.plugin.setOpen({ open: true }).catch(() => {});
   window.scrollTo(0, 0); mark(true); setTimeout(() => mark(true), 80);
 }
@@ -909,9 +910,8 @@ $('pmcopy').onclick = async () => {
 $('pmskip').onclick = () => { closeMenu(); excludeIdx([pmAt]); };
 $('pmskipall').onclick = () => { closeMenu(); excludeIdx(likeSentences(S, pmAt)); };
 
-function notesMd() {
-  return `# Notes: ${doc.title}\n\n` + notes.map(n => `## ${pctAt(n.at)}% (sentence ${n.at + 1})\n\n> ${n.quote}\n\n${n.text}\n\n_${new Date(n.created).toLocaleString()}_\n`).join('\n');
-}
+// The same Markdown as the reading's notes.md in the library folder and the Notebook's export.
+const notesMd = () => notesMarkdown(doc.title, notes, S.length);
 function download(name, text, type) {
   if (nat) {
     // Web views can't download files; save to Documents and open the share sheet.
@@ -934,6 +934,85 @@ $('ncopy').onclick = async () => {
   setTimeout(() => $('ncopy').textContent = 'Copy as Markdown', 1800);
 };
 $('ndl').onclick = () => download(safeName(doc.title) + ' - notes.md', notesMd(), 'text/markdown');
+
+// ---------- Notebook (#18): every note, by folder and reading ----------
+let nbAll = [], nbEdit = null, nbDel = null;
+async function openNotebook() {
+  $('home').hidden = true; $('reader').hidden = true; $('player').hidden = true; $('nb').hidden = false;
+  readerOn = false; updateMini(); window.scrollTo(0, 0);
+  await renderNotebook();
+  $('nbq').focus({ preventScroll: true });
+}
+function closeNotebook() { $('nb').hidden = true; nbEdit = null; showLibrary(true); }
+const nbFilter = () => { const v = $('nbf').value; return v === '\u0001' ? null : v; };
+async function renderNotebook() {
+  if (nbEdit) return;   // don't redraw under someone typing
+  nbAll = await store.allNotes();
+  const keep = $('nbf').value || '\u0001';
+  const withNotes = new Set(nbAll.map(n => n.readingId));
+  $('nbf').innerHTML = `<option value="\u0001">All folders</option>` + folders.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('')
+    + (lib.some(r => withNotes.has(r.id) && (!r.folder || !folders.includes(r.folder))) ? '<option value="">Unfiled</option>' : '');
+  $('nbf').value = [...$('nbf').options].some(o => o.value === keep) ? keep : '\u0001';
+  const q = $('nbq').value;
+  const groups = groupNotes(lib, nbAll, folders, { query: q, folder: nbFilter() });
+  const total = groups.reduce((a, g) => a + g.readings.reduce((b, r) => b + r.notes.length, 0), 0);
+  $('nbcount').textContent = !nbAll.length ? '' : q ? `${total} note${total === 1 ? '' : 's'} match "${q}".` : `${total} note${total === 1 ? '' : 's'}.`;
+  $('nbexp').hidden = !total;
+  if (!nbAll.length) { $('nblist').innerHTML = '<p class="empty">No notes yet. In a reading, press and hold a sentence (or right-click it) and choose Add a note, or press N.</p>'; return; }
+  if (!groups.length) { $('nblist').innerHTML = '<p class="empty">No notes match.</p>'; return; }
+  $('nblist').innerHTML = groups.map(g => `<section class="nbfold"><h3>${esc(g.label)}<button class="x" data-nbx="f" data-f="${esc(g.folder)}" aria-label="Export ${esc(g.label)} notes as Markdown">Export</button></h3>`
+    + g.readings.map(({ reading: r, notes: ns }) => `<div class="nbread"><h4><button class="lnk" data-nbo="${esc(r.id)}">${esc(r.title)}</button><span class="c">${ns.length} note${ns.length === 1 ? '' : 's'}</span><button class="x" data-nbx="r" data-r="${esc(r.id)}" aria-label="Export notes from ${esc(r.title)} as Markdown">Export</button></h4><ul class="nblist">`
+      + ns.map(n => `<li data-n="${esc(n.id)}"><button class="q" data-nbj="${esc(r.id)}" data-at="${+n.at}"><b>${notePct(n, r)}%</b>“${esc(n.quote || '')}”</button>`
+        + `<div class="tx">${esc(n.text)}</div><div class="nm">${new Date(n.created).toLocaleDateString()}<button class="x" data-nbe="${esc(n.id)}">Edit</button><button class="x${nbDel === n.id ? ' warn' : ''}" data-nbd="${esc(n.id)}">${nbDel === n.id ? 'Sure?' : 'Delete'}</button></div></li>`).join('')
+      + '</ul></div>').join('') + '</section>').join('');
+}
+$('gonb').onclick = openNotebook;
+$('nbback').onclick = closeNotebook;
+$('nbq').addEventListener('input', () => renderNotebook());
+$('nbf').addEventListener('change', () => renderNotebook());
+$('nbexp').onclick = () => {
+  const f = nbFilter();
+  const groups = groupNotes(lib, nbAll, folders, { query: $('nbq').value, folder: f });
+  const title = f == null ? 'Cheepify notebook' : `${f || 'Unfiled'} notes`;
+  download(`${safeName(title)}.md`, notebookMarkdown(groups, title), 'text/markdown');
+};
+$('nblist').addEventListener('click', async e => {
+  const t = e.target.closest('[data-nbj],[data-nbo],[data-nbx],[data-nbe],[data-nbd],[data-nbs],[data-nbc]');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.nbj) { const at = +d.at; nbEdit = null; await openDoc(d.nbj); $('nb').hidden = true; jump(at); }
+  else if (d.nbo) { nbEdit = null; await openDoc(d.nbo); $('nb').hidden = true; }
+  else if (d.nbx === 'r') {
+    const r = lib.find(x => x.id === d.r);
+    if (r) download(`${safeName(r.title)} - notes.md`, readingMarkdown(r, nbAll.filter(n => n.readingId === r.id).sort((a, b) => a.at - b.at)), 'text/markdown');
+  } else if (d.nbx === 'f') {
+    const groups = groupNotes(lib, nbAll, folders, { query: $('nbq').value, folder: d.f });
+    download(`${safeName((d.f || 'Unfiled') + ' notes')}.md`, notebookMarkdown(groups, `${d.f || 'Unfiled'} notes`), 'text/markdown');
+  } else if (d.nbe) {
+    const n = nbAll.find(x => x.id === d.nbe), li = t.closest('li');
+    if (!n || !li) return;
+    nbEdit = n.id;
+    li.querySelector('.tx').outerHTML = `<textarea aria-label="Edit note">${esc(n.text)}</textarea>`;
+    li.querySelector('.nm').innerHTML = `<button class="pill sm" data-nbs="${esc(n.id)}">Save</button><button class="x" data-nbc="1">Cancel</button>`;
+    const ta = li.querySelector('textarea'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  } else if (d.nbs) {
+    const n = nbAll.find(x => x.id === d.nbs), ta = t.closest('li').querySelector('textarea');
+    nbEdit = null;
+    const text = ta.value.trim();
+    if (n && text && text !== n.text) await store.addNote({ ...n, text }); else renderNotebook();
+  } else if (d.nbc) { nbEdit = null; renderNotebook(); }
+  else if (d.nbd) {
+    if (nbDel !== d.nbd) { nbDel = d.nbd; renderNotebook(); return; }
+    nbDel = null;
+    const n = nbAll.find(x => x.id === d.nbd);
+    if (n) await store.deleteNote(n);
+  }
+});
+$('nblist').addEventListener('keydown', e => {
+  if (e.target.tagName !== 'TEXTAREA') return;
+  if (e.key === 'Escape') { nbEdit = null; renderNotebook(); }
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.target.closest('li').querySelector('[data-nbs]').click();
+});
 
 // ---------- inputs ----------
 function setFs(d) { prefs.fs = Math.max(15, Math.min(30, prefs.fs + d)); document.documentElement.style.setProperty('--fs', prefs.fs + 'px'); savePrefs(); }
@@ -960,6 +1039,7 @@ $('tocsheet').addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('pmenu').hidden) { closeMenu(); return; }
+  if (e.key === 'Escape' && !$('nb').hidden && !/TEXTAREA|INPUT/.test(e.target.tagName)) { closeNotebook(); return; }
   if (e.key === 'Escape' && !$('skipsheet').hidden) { closeSkip(); return; }
   if (e.key === 'Escape' && !$('sleepsheet').hidden) { $('sleepsheet').hidden = true; return; }
   if (e.key === 'Escape' && !$('tocsheet').hidden) { $('tocsheet').hidden = true; return; }
