@@ -595,8 +595,11 @@ await check('15-second skips: buttons, J and L, mini player controls at every wi
 });
 
 await check('voices: phones start on a device voice; a silent voice hands over in 3 s; debug info copies', async () => {
-  const fresh = async prefs => {
+  const fresh = async (prefs, hang) => {
     const c = await b.newContext(E.ctx), q = await c.newPage();
+    // The natural voice's worker starts but never answers (as on some iPhones), with no error.
+    // (Playwright's routes don't reach worker requests in WebKit, so stub the worker itself.)
+    if (hang) await c.addInitScript(() => { const W = window.Worker; window.Worker = function (u, o) { return /kokoro-worker/.test(String(u)) ? { postMessage() {}, terminate() {} } : new W(u, o); }; });
     // The natural voice model never arrives (as on a slow phone connection).
     await c.route(/huggingface\.co|hf\.co|cdn\.jsdelivr\.net\/npm\/kokoro/, () => {});
     await c.addInitScript(p => {
@@ -629,11 +632,25 @@ await check('voices: phones start on a device voice; a silent voice hands over i
     await c.close();
   }
   if (IS_TOUCH) {
-    // A natural voice chosen on a phone: play prepares ahead instead of trying it live.
-    const { c, q } = await fresh({ welcomed: true, mobileDevice: true, voice: 'k:af_heart', kokoroOk: true });
+    // A natural voice chosen on a phone: play never waits on it or asks anything; a device voice
+    // reads at once and one line says why. Locked listening offers it, honest about the speed.
+    const { c, q } = await fresh({ welcomed: true, mobileDevice: true, voice: 'k:af_heart', kokoroOk: true }, true);
+    const t0 = Date.now();
     await q.$eval('#pp', e => e.click());
+    await q.waitForFunction(() => window.__spoken.length > 0, null, { timeout: 3000 });
+    assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+    assert.ok(await q.$eval('#locksheet', e => e.hidden), 'play opened the prepare sheet');
+    assert.match(await q.$eval('#pnote', e => e.textContent), /too slow to play live in this browser, so .* is reading/);
+    await q.$eval('#pp', e => e.click());
+    await q.$eval('#lockbtn', e => e.click());
     await q.waitForSelector('#locksheet:not([hidden])');
-    assert.match(await q.$eval('#lkopts', e => e.textContent), /prepares in about/);
+    assert.match(await q.$eval('#lkopts', e => e.textContent), /The next 5 minutes.*prepares in about/);
+    assert.match(await q.$eval('#lkvoice', e => e.textContent), /about 4 times slower than speech/);
+    // Preparing while the voice never starts (it hangs, no error): it gives up and says so.
+    await q.evaluate(() => { window.__kQuietMs = 800; });
+    await q.$eval('#lkgo', e => e.click());
+    await q.waitForFunction(() => /Couldn't prepare: the natural voice didn't start/.test(document.getElementById('lkstatus').textContent), null, { timeout: 8000 }).catch(async e => { throw new Error(e.message + ' | ' + await q.evaluate(() => document.getElementById('lkstatus').textContent + ' | ' + document.getElementById('kstatus').textContent + ' | ' + window.__debugInfo)); });
+    assert.equal(await q.$eval('#lkgo', e => e.textContent), 'Try again');
     await c.close();
   } else {
     // A computer whose natural voice doesn't arrive: a device voice is reading 3 seconds after play.
@@ -645,6 +662,13 @@ await check('voices: phones start on a device voice; a silent voice hands over i
     assert.match(await q.$eval('#pnote', e => e.textContent), /still downloading, so .* is reading for this session/);
     assert.equal(await q.$eval('#pp', e => e.getAttribute('aria-label')), 'Pause');
     await c.close();
+    // A start that hangs on several threads retries once on one, then gives up and says so.
+    const r = await fresh({ welcomed: true, webKokoro: true, voice: 'k:af_heart', kokoroOk: true }, true);
+    await r.q.evaluate(() => { window.__kQuietMs = 800; });
+    await r.q.$eval('#kdl', e => e.click());
+    await r.q.waitForFunction(() => /could not load: the natural voice didn't start/.test(document.getElementById('kstatus').textContent), null, { timeout: 8000 }).catch(async e => { throw new Error(e.message + ' | ' + await r.q.evaluate(() => document.getElementById('kstatus').textContent)); });
+    assert.equal(await r.q.evaluate(() => JSON.parse(localStorage.getItem('cheepify.prefs')).kThreads), 1);
+    await r.c.close();
   }
 });
 

@@ -93,6 +93,12 @@ Newest context first within each section. Dates are when the thing was learned o
 - **pdf.js exports are read-only getters:** to stub `getDocument` in a check, replace `globalThis.pdfjsLib` with a copy.
 - **Kokoro's model cache is per origin, port included.** The kokoro checks pin port 5190 (`CHEEPIFY_PORT`) so runs reuse the cached model.
 
+## Phone browsers and the natural voice (2026-12-04)
+
+- In a real iPhone browser Kokoro runs about 4 to 5 times slower than speech: 17 minutes of audio estimated 76 minutes to prepare. Live play there is out, and making play open the prepare sheet felt like being forced into it. Play always reads with a device voice; Locked listening is opt-in. Heart on iPhone belongs to the native app.
+- Model start (WASM compile, session create) sends no progress and can hang silently, so `loadKokoro` has an inactivity limit (`quietMs`, 60 s) and `ensureKokoro` retries once on one thread. Don't default phones to one thread: WebKit went from RTF 0.83 to 1.4.
+- Playwright routes don't reach worker requests in WebKit; to simulate a hung worker, stub `Worker` in an init script.
+
 ## Process notes
 
 - **The maintainer works across this chat (planning) and Claude Code on his Mac (building).** Plans go in `docs/*.md` and issues; Claude Code builds from them and reports a phone test list.

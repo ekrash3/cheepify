@@ -68,10 +68,20 @@ export function loadKokoro(onProgress, opts = {}) {
   kokoroStats.status = 'loading';
   worker = new Worker(new URL('./kokoro-worker.js', import.meta.url), { type: 'module' });
   ready = new Promise((ok, no) => {
+    // Never wait forever: starting the model can stall silently on a phone (the worker hangs
+    // without an error). Any message from the worker resets the clock; none for `quietMs` and
+    // the load fails with 'stalled', so the caller can retry on one thread or give up.
+    let quiet = null;
+    const awake = () => {
+      clearTimeout(quiet);
+      quiet = setTimeout(() => { if (kokoroStats.status !== 'loading') return; resetKokoro(); kokoroStats.status = 'failed'; no(new Error('stalled')); }, opts.quietMs || 60000);
+    };
+    awake();
     worker.onmessage = ({ data }) => {
+      if (kokoroStats.status === 'loading') awake(); else clearTimeout(quiet);
       if (data.type === 'progress') onProgress && onProgress(data);
-      else if (data.type === 'ready') { Object.assign(kokoroStats, { status: 'ready', threads: data.threads, isolated: data.isolated, cores: data.cores }); ok(); }
-      else if (data.type === 'load-error') { ready = null; kokoroStats.status = 'failed'; no(new Error(data.message)); }
+      else if (data.type === 'ready') { clearTimeout(quiet); Object.assign(kokoroStats, { status: 'ready', threads: data.threads, isolated: data.isolated, cores: data.cores }); ok(); }
+      else if (data.type === 'load-error') { clearTimeout(quiet); ready = null; kokoroStats.status = 'failed'; no(new Error(data.message)); }
       else if (data.type === 'audio' || data.type === 'gen-error') {
         const p = pending.get(data.id);
         if (!p) return;
@@ -83,7 +93,7 @@ export function loadKokoro(onProgress, opts = {}) {
       // The worker died (often memory on a phone): fail what's waiting so nothing hangs.
       for (const p of pending.values()) p.no(new Error('the voice stopped'));
       pending.clear();
-      ready = null; kokoroStats.status = 'failed';
+      clearTimeout(quiet); ready = null; kokoroStats.status = 'failed';
       no(new Error(e.message || 'Kokoro failed to start'));
     };
     worker.postMessage({ type: 'load', threads: opts.threads });

@@ -7,6 +7,8 @@
 - Never stuck: if a voice hasn't made a sound 3 seconds after play, the best device voice takes over for the session, and one line says why.
 - Voices, **Copy debug info**: version, browser, engine, speed, threads, isolation and recent errors, in one paste.
 - Fixed: on iPhone browsers, prepared audio kept from earlier didn't play.
+- Play never opens the prepare sheet. Where the natural voice can't keep up live (phone browsers), play reads with the best device voice at once and one line says why; Locked listening still prepares the natural voice on request, with a 5-minute option and a plain note when the browser is several times slower than speech.
+- The natural voice can't hang while starting: no word from it for a minute, it retries once on one thread, then says it didn't start.
 
 **Opening**
 - Opening a reading never waits on chapters. Chapter-finding in a PDF gets a few seconds; if the PDF stops answering (iPhone browsers can drop its worker when memory runs low), the reading opens without chapters and says so. Older readings get their chapters after they show.

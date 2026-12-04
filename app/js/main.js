@@ -584,11 +584,11 @@ function play() {
   if (!doc) return;
   if (lk && lkAudio.ended) exitLocked();   // past the prepared audio: carry on with the live voice
   if (lk) { lkAudio.play().catch(e => pnote("Couldn't play the prepared audio: " + e.message)); return; }
-  // The natural voice can't keep up live here: it prepares ahead (Locked listening) instead.
-  if (prepOnly()) {
-    openLockSheet();
-    pnote('The natural voice is too slow to play live on this device, so it prepares ahead and then plays, even with the phone locked. For instant playback, pick a device voice.');
-    return;
+  // The natural voice can't keep up live here: play never waits on it. The best device voice
+  // reads now; the natural voice stays available through Locked listening (prepared ahead).
+  if (prepOnly() && !play.told) {
+    play.told = true;
+    pnote(`The natural voice is too slow to play live in this browser, so ${bestDevice ? voiceName(bestDevice) : "the browser's own voice"} is reading. To hear the natural voice, prepare it ahead with Locked listening, or use the Cheepify iPhone app, which plays it live.`);
   }
   if (!nat && !isKokoro() && !synth) { pnote('This browser has no built-in voices. Try Chrome, Safari or Edge.'); return; }
   playing = true; icon(); grabLock();
@@ -832,13 +832,16 @@ function lkPlan(mode, from = cur) {
 }
 function openLockSheet() {
   if (!doc) return;
-  const plans = LK_OPTS.map(([m, label]) => ({ m, label, ...lkPlan(m) }));
+  // Slow here (a phone browser): offer a short stretch too, and say plainly how slow it is.
+  const rtf = measuredRtf(), slow = rtf > 2;
+  const plans = (slow ? [['5', 'The next 5 minutes'], ...LK_OPTS] : LK_OPTS).map(([m, label]) => ({ m, label, ...lkPlan(m) }));
   // Default: the rest of the chapter if it prepares in five minutes or less, otherwise the
   // longest stretch that does (at least 15 minutes).
   const fits = plans.filter(p => p.est.prepSec <= 300);
   const def = fits.find(p => p.m === 'chapter') || fits.filter(p => p.m !== 'chapter').pop() || plans[1];
   $('lkopts').innerHTML = '<legend class="sr-only">How much to prepare</legend>' + plans.map(p => `<label><input type="radio" name="lkm" value="${p.m}"${p === def ? ' checked' : ''}> <span>${p.label}</span><span class="est">${fmtDur(p.est.audioSec)} of audio · prepares in about ${fmtDur(p.est.prepSec)}</span></label>`).join('');
   $('lkvoice').textContent = (prefs.voice.startsWith('k:') ? `Read in ${KOKORO_VOICES.find(v => v[0] === lkVoice())?.[1] || 'Heart'}, the natural voice.` : 'Locked listening uses the natural voice (Heart), so it reads in Heart instead of your device voice.')
+    + (slow ? ` This browser makes it about ${Math.round(rtf)} times slower than speech, so preparing takes much longer than listening. The Cheepify iPhone app plays it live.` : '')
     + ' Keep Cheepify open with the screen on while it prepares; prepared audio is kept, so playing it again is instant.';
   $('lkstatus').textContent = ''; $('lkbar').hidden = true; $('lkgo').hidden = false; $('lkgo').textContent = 'Prepare'; $('lkcancel').textContent = 'Close';
   $('locksheet').hidden = false;
@@ -1182,14 +1185,15 @@ function askKokoro() {
 // Progress across all the model's files, as one percentage.
 function kokoroProgress() {
   const files = new Map();
+  const say = msg => { $('kstatus').textContent = msg; if ((playing || kLoading) && !sessionDevice && !/restarting/.test($('pnote').textContent)) pnote(msg); };
   return p => {
+    // The model file is in: what's left is starting it, which sends no progress.
+    if (/\.onnx$/.test(p.file || '') && (p.status === 'done' || (p.status === 'progress' && p.total && p.loaded >= p.total))) return say('Starting the natural voice… (up to a minute on a phone)');
     if (p.status !== 'progress' || !p.total) return;
     files.set(p.file, [p.loaded, p.total]);
     let a = 0, b = 0; for (const [l, t] of files.values()) { a += l; b += t; }
     // Files report one at a time, so measure against the whole model (about 92 MB) to keep it rising.
-    const msg = `Downloading the natural voice (one time, about 90 MB)… ${Math.min(99, Math.round(100 * a / Math.max(b, 92e6)))}%`;
-    $('kstatus').textContent = msg;
-    if ((playing || kLoading) && !sessionDevice && !/restarting/.test($('pnote').textContent)) pnote(msg);
+    say(`Downloading the natural voice (one time, about 90 MB)… ${Math.min(99, Math.round(100 * a / Math.max(b, 92e6)))}%`);
   };
 }
 async function ensureKokoro(fromButton, quiet) {
@@ -1199,13 +1203,26 @@ async function ensureKokoro(fromButton, quiet) {
     prefs.kokoroOk = true; savePrefs();
     kState = 'loading'; if (!quiet) $('pnalt').hidden = false;
     if (!quiet) pnote('Getting the natural voice ready…');
-    kLoading = loadKokoro(kokoroProgress(), { threads: prefs.kThreads }).then(() => {
+    // A start that stalls (no word from the model for a minute) retries once on one thread.
+    const threads = () => prefs.kThreads;
+    const load = () => loadKokoro(kokoroProgress(), { threads: threads(), quietMs: globalThis.__kQuietMs });
+    kLoading = load().catch(e => {
+      if (e.message !== 'stalled' || threads() === 1) throw e;
+      logErr('natural voice start stalled (threads ' + (prefs.kThreads || 'auto') + '), retrying on one');
+      prefs.kThreads = 1; savePrefs();
+      $('kstatus').textContent = 'The natural voice stalled while starting, so it is trying again on one processor thread…';
+      return load();
+    }).then(() => {
       kState = 'ready'; $('pnalt').hidden = true;
       $('kstatus').textContent = 'The natural voice is downloaded and works offline.'; $('kdl').hidden = true;
       prefs.kHave = true; savePrefs();
       if ((!quiet || playing) && !sessionDevice) pnote(IDLE_NOTE);
       setTimeout(benchKokoro, 1500);
-    }, e => { kState = 'none'; kLoading = null; $('pnalt').hidden = true; $('kstatus').textContent = 'The natural voice could not load: ' + e.message; logErr('natural voice load: ' + e.message); throw e; });
+    }, e => {
+      kState = 'none'; kLoading = null; $('pnalt').hidden = true;
+      if (e.message === 'stalled') e = new Error("the natural voice didn't start on this device (it stopped responding). Use a device voice, or try again after closing other tabs");
+      $('kstatus').textContent = 'The natural voice could not load: ' + e.message; logErr('natural voice load: ' + e.message); throw e;
+    });
   }
   await kLoading;
   return true;

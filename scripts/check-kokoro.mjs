@@ -45,7 +45,7 @@ for (const [label, E] of Object.entries(ENGINES)) {
     } else await page.waitForFunction(() => document.getElementById('voice').value === 'k:af_heart');
   });
 
-  await check(PHONE ? 'Heart on a phone: play opens prepare-ahead, which downloads the model and plays' : 'first play: the model downloads (with progress), then Heart plays', async () => {
+  await check(PHONE ? 'Heart on a phone: play reads with a device voice at once; Locked listening downloads Heart and plays it' : 'first play: the model downloads (with progress), then Heart plays', async () => {
     await page.fill('#ptitle', 'Kokoro check');
     await page.fill('#paste', 'The quick brown fox jumps over the lazy dog. It was 1985, and prices rose 12%. Then the reading ends here.');
     await page.$eval('#go', e => e.click());
@@ -53,6 +53,10 @@ for (const [label, E] of Object.entries(ENGINES)) {
     if (PHONE) {
       await page.selectOption('#voice', 'k:af_heart');
       await page.$eval('#pp', e => e.click());
+      await page.waitForFunction(() => /too slow to play live in this browser/.test(document.getElementById('pnote').textContent), null, { timeout: 3000 });
+      assert.ok(await page.$eval('#locksheet', e => e.hidden), 'play opened the prepare sheet');
+      await page.$eval('#pp', e => e.click());
+      await page.$eval('#lockbtn', e => e.click());
       await page.waitForSelector('#locksheet:not([hidden])');
       const est = await page.$eval('#lkopts', e => e.textContent);
       console.log('      ' + est.replace(/\s+/g, ' ').slice(0, 160));
@@ -187,6 +191,8 @@ for (const [label, E] of Object.entries(ENGINES)) {
     await p2.$eval('#pp', e => e.click());
     if (PHONE) {
       // On a phone the natural voice prepares ahead: the question comes on Prepare.
+      await p2.$eval('#pp', e => e.click());
+      await p2.$eval('#lockbtn', e => e.click());
       await p2.waitForSelector('#locksheet:not([hidden])');
       await p2.$eval('#lkgo', e => e.click());
       await p2.waitForSelector('#ksheet:not([hidden])');
