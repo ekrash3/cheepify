@@ -130,7 +130,8 @@ app/                 the web app (deployed to GitHub Pages as-is)
 extension/           manifest.json and background.js for the Chrome extension
 ios/                 the iPhone app (Capacitor). CheepifySpeech.swift is the native player
 capacitor.config.json
-scripts/             build-extension.mjs, check.mjs (page checks), corpus.mjs (test corpus)
+scripts/             build-extension.mjs, check.mjs (page checks), corpus.mjs (test corpus),
+                     library-add.mjs (import files on the computer straight into a library folder)
 tests/               unit tests and small synthetic fixtures
 ```
 
