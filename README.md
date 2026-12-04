@@ -22,6 +22,7 @@ Everything stays on your device. There are no accounts, no servers and no tracki
 - **Reading:** tap any sentence to jump there, double-tap to play from it, speed from 0.75× to 3×, adjustable text size, a time-left estimate, and keyboard shortcuts.
 - **Chapters:** each reading gets an outline: the EPUB table of contents, PDF bookmarks (or headings set in a larger font), Word heading styles, web page headings, or heading and "Chapter 3" lines in plain text. **Contents** lists it and jumps there, the header shows the current chapter, and the progress bar marks where chapters start.
 - **Library:** folders, progress bars, and backup and restore as a single JSON file. Going back to the library keeps the reading playing, with a mini player at the bottom.
+- **Library folder:** keep the library in a folder in iCloud Drive, Google Drive or Dropbox (iPhone app, and Chrome or Edge on a computer), so readings, places and notes match across devices. Each reading is a plain folder with your notes in `notes.md`; drop a PDF into the folder and it's added.
 - **Sleep timer:** 5 to 60 minutes, or the end of the section, chapter or reading. It always stops at the end of a sentence, and a running timer has a +5 minutes button.
 - **Export MP3**: render a whole reading, a chapter or the rest of it, then play it anywhere. The web app uses a Kokoro voice. The iPhone app uses any iPhone voice and saves to Files, On My iPhone, Cheepify.
 - **Notes:** add a note with the note button, the **N** key, a long-press on a sentence (touch) or a right-click (mouse). Dictation works where the browser supports it (Chrome, Edge). On iPhone, use the keyboard's microphone. Each reading's notes export as Markdown.
@@ -120,6 +121,8 @@ app/                 the web app (deployed to GitHub Pages as-is)
   js/speak.js        text normalization before speaking
   js/importers.js    PDF, Word, EPUB, HTML and text import
   js/store.js        IndexedDB library, notes, backup
+  js/library.js      library folder: file format and sync rules
+  js/library-fs.js   folder access: browser (File System Access), iPhone plugin, in memory
   js/speech.js       device voices and the Kokoro engine
   js/kokoro-worker.js  runs Kokoro off the main thread
   vendor/            pdf.js, mammoth, JSZip, Readability (vendored so the extension works offline)
@@ -138,7 +141,8 @@ When you change files in `app/`, bump `VERSION` in `app/sw.js` so installed copi
 - Phones stop live web speech when the screen locks. In the web app, keep the screen on or export an MP3. The iPhone app doesn't have this limit ([docs/ios-app-plan.md](docs/ios-app-plan.md)).
 - Web pages can't use Siri's voices or voices inside other apps, only the voices the system exposes to the browser.
 - Kokoro isn't available in the extension, because Chrome extensions can't load the model runtime from a CDN.
-- Each browser and device keeps its own library. Use Backup to move readings between them.
+- Without a library folder, each browser and device keeps its own library (use Backup to move readings). The library folder needs the iPhone app or desktop Chrome or Edge; Safari and Firefox can't open folders, so there it stays per browser.
+- Library folder sync happens when the app opens or comes back to the front, not live. If every reading is deleted from the folder, other devices keep their copies, since an empty folder looks the same as an unreachable one.
 - Scanned PDFs without a text layer need OCR first.
 
 ## Credits

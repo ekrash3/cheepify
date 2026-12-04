@@ -33,6 +33,13 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         CAPPluginMethod(name: "fetchPage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "takeInbox", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setOpen", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "libInfo", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "libChoose", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "libForget", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "libList", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "libRead", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "libWrite", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "libRemove", returnType: CAPPluginReturnPromise),
     ]
 
     // Queue

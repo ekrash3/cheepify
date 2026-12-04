@@ -23,6 +23,7 @@
 		C4EE5B142F00000100CEE001 /* kokoro in Resources */ = {isa = PBXBuildFile; fileRef = C4EE5B132F00000100CEE001 /* kokoro */; };
 		C4EE5B172F00000100CEE001 /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; productRef = C4EE5B162F00000100CEE001 /* sherpa-onnx */; };
 		C4EE5C022F00000100CEE001 /* CheepifyImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C012F00000100CEE001 /* CheepifyImport.swift */; };
+		C4EE5C1B2F00000100CEE001 /* CheepifyLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C1A2F00000100CEE001 /* CheepifyLibrary.swift */; };
 		C4EE5C042F00000100CEE001 /* InboxShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C032F00000100CEE001 /* InboxShared.swift */; };
 		C4EE5C052F00000100CEE001 /* InboxShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C032F00000100CEE001 /* InboxShared.swift */; };
 		C4EE5C072F00000100CEE001 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C062F00000100CEE001 /* ShareViewController.swift */; };
@@ -45,6 +46,7 @@
 		C4EE5B112F00000100CEE001 /* CheepifyKokoro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifyKokoro.swift; sourceTree = "<group>"; };
 		C4EE5B132F00000100CEE001 /* kokoro */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kokoro; sourceTree = "<group>"; };
 		C4EE5C012F00000100CEE001 /* CheepifyImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifyImport.swift; sourceTree = "<group>"; };
+		C4EE5C1A2F00000100CEE001 /* CheepifyLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifyLibrary.swift; sourceTree = "<group>"; };
 		C4EE5C0A2F00000100CEE001 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		C4EE5C032F00000100CEE001 /* InboxShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxShared.swift; sourceTree = "<group>"; };
 		C4EE5C062F00000100CEE001 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
@@ -100,6 +102,7 @@
 				C4EE5B012F00000100CEE001 /* CheepifySpeech.swift */,
 				C4EE5B112F00000100CEE001 /* CheepifyKokoro.swift */,
 				C4EE5C012F00000100CEE001 /* CheepifyImport.swift */,
+				C4EE5C1A2F00000100CEE001 /* CheepifyLibrary.swift */,
 				C4EE5C0A2F00000100CEE001 /* App.entitlements */,
 				C4EE5B132F00000100CEE001 /* kokoro */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
@@ -244,6 +247,7 @@
 				C4EE5B022F00000100CEE001 /* CheepifySpeech.swift in Sources */,
 				C4EE5B122F00000100CEE001 /* CheepifyKokoro.swift in Sources */,
 				C4EE5C022F00000100CEE001 /* CheepifyImport.swift in Sources */,
+				C4EE5C1B2F00000100CEE001 /* CheepifyLibrary.swift in Sources */,
 				C4EE5C042F00000100CEE001 /* InboxShared.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

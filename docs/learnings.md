@@ -56,6 +56,15 @@ Newest context first within each section. Dates are when the thing was learned o
 - **Normalize only what's spoken.** The reader keeps the original text; `SP` goes to engines. Kokoro's disk cache is keyed by text, so changed spoken text never plays stale audio.
 - **SwiftPM breaks with DerivedData under /tmp** (the /private/tmp symlink check on onnxruntime's xcframework). Use the default DerivedData for command-line device builds.
 
+## Library folder (2026-12-03, issue #17)
+
+- **iCloud Drive without the paid program:** a folder picked with `UIDocumentPickerViewController(forOpeningContentTypes: [.folder])` plus a `.minimalBookmark` security-scoped bookmark works on the free Personal Team, with no iCloud entitlement. The same picker reaches Google Drive, Dropbox and On My iPhone.
+- **Keep the format and sync rules in JS.** The native side is seven small file methods; everything else (`library.js`) is shared with the web app and tested in Node with two fake devices.
+- **The browser's private file system (`navigator.storage.getDirectory()`) is a drop-in stand-in for a picked folder** in headless tests: same `FileSystemDirectoryHandle` API, permission already granted.
+- **Never treat an empty listing as "everything was deleted".** Cloud folders can list empty while unavailable; only remove linked readings when the folder still lists some readings.
+- **`devicectl device copy to` can't create folders** in an app's App Group container, so it can't fake a Share Extension inbox. Use the Files share sheet, or the library folder, to get files onto the phone.
+- **A closed `<details>` hides its buttons from puppeteer's `page.click`;** click with `$eval(e => e.click())`.
+
 ## Process notes
 
 - **The maintainer works across this chat (planning) and Claude Code on his Mac (building).** Plans go in `docs/*.md` and issues; Claude Code builds from them and reports a phone test list.

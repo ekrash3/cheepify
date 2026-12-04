@@ -22,7 +22,9 @@ The UI, library, importers, cleanup, notes, folders and sleep timer are all the 
 | `pdf-layout.js` | Pure functions (unit-tested): text items to lines in reading order. Columns are found recursively from a gutter that text sits on both sides of and almost nothing crosses; full-width lines split the page into bands, each read left column then right. Rotated text and margin line numbers are set aside. `classifyLines` marks footnotes, captions, tables (aligned cells or number rows), equations and chart text. |
 | `speak.js` | `speakable(text)`: numbers, years, decades, ranges, ordinals, percentages, money, units, dates, times, abbreviations, Roman numerals after numbering words. Applied to every voice; the reader shows the original. |
 | `importers.js` | PDF (pdf.js items to `pdf-layout.js`; repeated headers and footers found among each page's two highest and two lowest lines by letters only; larger-font headings that don't run full width; bookmarks; paragraphs rebuilt from line gaps and continued across columns, pages and skipped blocks), web pages (`readPage`: Readability, used by the iPhone app and the corpus), Word (mammoth to HTML for headings), EPUB (JSZip: container, OPF spine, nav or NCX table of contents), HTML, text. Vendored libraries load on demand from `app/vendor/`. |
-| `store.js` | IndexedDB: `readings` (metadata), `texts` (sentences and skipped text), `notes`, `kv` (folders). BroadcastChannel keeps tabs and the extension panel in sync. Backup and restore as one JSON file. |
+| `store.js` | IndexedDB: `readings` (metadata), `texts` (sentences and skipped text), `notes`, `kv` (folders). BroadcastChannel keeps tabs and the extension panel in sync. Backup and restore as one JSON file. Every write is mirrored to the library folder when one is chosen; `quiet` is the same writes for the folder to apply without echoing back. |
+| `library.js` | The library folder (issue #17, `storage-plan.md` on `main`): the on-disk format and the sync rules (`createLibrary(fs, store.quiet)`: `scan()`, `mirror` hooks, `flush()`). Pure, unit-tested. |
+| `library-fs.js` | File access for it: `memoryFs` (tests), `webFs` (File System Access, desktop Chrome and Edge, web app and extension), `nativeFs` (the iPhone plugin's `lib*` methods). |
 | `speech.js` | Speech engines behind one interface: `start(S, i)`, `pause()`, `stop()`, `setRate()`, `setVoice()`, with hooks `onSentence(i)` (return `false` to stop, used by the sleep timer), `onEnd`, `onError`, `onBusy`. Engines: device (Web Speech, one utterance per sentence), web Kokoro (kokoro-js in a module worker, AudioContext playback, look-ahead cache), native (forwards to the iOS plugin). |
 | `kokoro-worker.js` | Loads kokoro-js from jsDelivr and the model from Hugging Face (about 90 MB, cached by the browser); web app only. |
 
@@ -33,7 +35,30 @@ The UI, library, importers, cleanup, notes, folders and sleep timer are all the 
 - Skipped text: `{ at, kind, text }` for a block shown before sentence `at` (footnote, caption, figure, table, equation, linenum, header, margin, references), or `{ at, off, kind, text }` for an inline bit at character `off` of sentence `at` (cite, footnum). Skipped text never gets a sentence index, so playback and native never see it. Including it (`includeSkips`) inserts the sentences and shifts notes, the saved position, the outline and chapters; the native player is reloaded. Each kind maps to a Cleanup option (`SKIP_OPTION`); with the option off, importers' skipped blocks are read as ordinary text.
 - Spoken text: `main.js` keeps `S` (as shown) and `SP = S.map(speakable)`; every engine and export gets `SP`.
 - Outline: `[{ title, level, sentence }]` from the source's own structure when present, otherwise inferred (heading-like lines, "Chapter N"). Sections and chapters for the sleep timer and "This chapter" export come from it.
-- Note: `{ id, readingId, at (sentence), quote, text, created }`, exported as Markdown.
+- Note: `{ id, readingId, at (sentence), quote, text, created, t (last change) }`, exported as Markdown.
+
+### Library folder
+
+Optional. The folder is the source of truth for readings in it; IndexedDB stays the fast local copy and the fallback.
+
+```
+<picked folder>/Cheepify/         (or the picked folder itself if it is named Cheepify or already holds a library)
+  library.json                    { format, id, folders, foldersT }
+  README.txt
+  <dropped files>                 PDF, EPUB, Word, HTML, text: imported on the next sync, then moved into their reading
+  Readings/<slug>-<id>/
+    reading.json                  text, skips, outline, chapters (written at import and when the text changes)
+    state.json                    pos, folder, title, updated, st, device (small, written after changes)
+    notes.json                    notes plus 30-day deletion tombstones
+    notes.md                      the same notes, readable
+    original.<ext>                the imported file
+```
+
+- **When it syncs:** on launch, when the app or tab comes back to the front, after Sync now. Local changes are written as they happen (position after 1.5 s, and at once when the app goes to the background).
+- **Conflicts:** position, folder and title follow the newer `st`. Notes merge by id (newer `t` wins) minus tombstones. The folders list follows the newer `foldersT`, and a folder first seen on a reading is added.
+- **Rescan cost:** known readings read only `state.json` and `notes.json`; `reading.json` is read once per new reading.
+- **Deletes:** a linked reading whose folder is gone is removed locally, except when the listing has no readings at all (folder unavailable), which never wipes the library.
+- Readings already on the device when a folder is chosen are written into it (the plan's "Move my readings there"). "This device only" disconnects and keeps both copies.
 
 ## Chrome extension (`extension/`)
 
@@ -70,10 +95,14 @@ Manifest V3. The side panel is the web app's `index.html`. `background.js` adds 
 - **Document types:** "Open in Cheepify" for the same file types.
 - **Web pages:** `fetchPage` fetches natively (no CORS in the app); Readability.js extracts the article in the web view.
 
+### Library folder (`CheepifyLibrary.swift`)
+
+Extension methods on `CheepifySpeech`: `libChoose` (`UIDocumentPickerViewController` for a folder, saves a security-scoped bookmark), `libInfo`, `libForget`, `libList`, `libRead` (text or base64), `libWrite`, `libRemove`. Paths are relative to the bookmarked folder and can't climb out of it. Reads, writes and deletes go through `NSFileCoordinator`; iCloud placeholders (`.name.icloud`) are listed under their real name and downloaded on read. iCloud Drive through the Files picker needs no iCloud entitlement, so it works on the free Personal Team.
+
 ## Tests
 
-- `npm test`: unit tests with `node --test` for `pdf-layout.js`, `text.js` (skips, cleanup, `includeSkips`) and `speak.js`. No DOM needed.
-- `npm run check`: headless Chrome (puppeteer-core with the installed Chrome) opens the web app, imports `tests/fixtures/two-column.pdf` (generated by `tests/fixtures/make-pdf.mjs`, synthetic) and `sample.html`, and checks reading order, skipped blocks, include and its persistence, the hide toggle, and that the device voice gets normalized text.
+- `npm test`: unit tests with `node --test` for `pdf-layout.js`, `text.js` (skips, cleanup, `includeSkips`), `speak.js` and `library.js` (two fake devices sharing an in-memory folder). No DOM needed.
+- `npm run check`: headless Chrome (puppeteer-core with the installed Chrome) opens the web app, imports `tests/fixtures/two-column.pdf` (generated by `tests/fixtures/make-pdf.mjs`, synthetic) and `sample.html`, and checks reading order, skipped blocks, include and its persistence, the hide toggle, that the device voice gets normalized text, and the library folder end to end (the browser's private file system stands in for a picked folder: readings written, a dropped file imported, a change from another device applied).
 - `npm run corpus`: the maintainer's real readings, outside git in `../local/cheepify-corpus/` (`inputs/`, `actual/`, `expected/`, plus `history/` snapshots per step). Reports are diffable text; see the README.
 
 ## Build and deploy

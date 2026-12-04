@@ -69,6 +69,17 @@
       <p class="note" id="vcount"></p>
       <label class="ck native-only" hidden><input type="checkbox" id="kdebugck"> Show Kokoro speed (a debug line under the player: below 1.0 means it's keeping up)</label>
     </details>
+    <details id="libbox" hidden>
+      <summary>Library folder</summary>
+      <p class="note" id="libnote"></p>
+      <div class="row">
+        <button class="ghost" id="libpick">Choose folder…</button>
+        <button class="ghost" id="libgrant" hidden>Reconnect</button>
+        <button class="ghost" id="libsync" hidden>Sync now</button>
+        <button class="ghost" id="liboff" hidden>This device only</button>
+      </div>
+      <p class="note">Choose a folder in iCloud Drive, Google Drive or Dropbox (on the computer, any folder those apps sync) to keep your readings, places and notes the same on your phone and computer. Each reading is a folder you can open in Finder, with your notes in notes.md. Drop a PDF, EPUB or Word file into the library folder and Cheepify adds it.</p>
+    </details>
     <details>
       <summary>Backup</summary>
       <p class="note">Your library lives in this browser. Save a backup to move it to another device or browser.</p>

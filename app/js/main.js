@@ -2,6 +2,8 @@ import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, struct
 import { readFile, readPage, loadScript } from './importers.js';
 import { speakable } from './speak.js';
 import * as store from './store.js';
+import { createLibrary } from './library.js';
+import { webFs, nativeFs, webFolderSupported } from './library-fs.js';
 import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, KOKORO_VOICES, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
 
 const $ = id => document.getElementById(id);
@@ -26,6 +28,8 @@ const cleanup = () => Object.fromEntries(Object.keys(DEFAULT_CLEANUP).map(k => [
 
 // ---------- library + folders ----------
 let lib = [], folders = [], fmode = '', pendingDel = null;
+// The library folder, when one is chosen (see "library folder" below).
+let library = null, libName = '', libBusy = false, libLast = 0;
 async function refresh() {
   [lib, folders] = await Promise.all([store.listReadings(), store.getFolders()]);
   renderLib();
@@ -110,13 +114,17 @@ $('lib').addEventListener('click', async e => {
 });
 $('lib').addEventListener('change', e => { const s = e.target.closest('[data-mv]'); if (s) store.patchReading(s.dataset.mv, { folder: s.value }); });
 
-async function addReading(title, paras, source, url) {
+// opts.original: { name, bytes } of the imported file, kept in the library folder.
+// opts.open: false adds it without opening it (files dropped into the library folder).
+async function addReading(title, paras, source, url, opts = {}) {
   if (!paras.length) { setStatus('No readable text found.', true); return; }
   const r = toReading(title, paras);
   const meta = { id: store.newId(), title: r.title, folder: $('addto').value, n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '' };
   try { await store.addReading(meta, r.paras, r.skips); } catch (e) { setStatus('Could not save: ' + e.message, true); return; }
+  if (opts.original && library) library.mirror.original(meta.id, opts.original.name, opts.original.bytes);
   setStatus('');
-  openDoc(meta.id, r.paras, meta, { skips: r.skips });
+  if (opts.open !== false) openDoc(meta.id, r.paras, meta, { skips: r.skips });
+  return meta.id;
 }
 
 // ---------- reader ----------
@@ -798,7 +806,10 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) flush
 
 async function importFiles(files) {
   for (const f of files) {
-    try { const r = await readFile(f, cleanup(), setStatus); await addReading(r.title, r.paras, 'file'); }
+    try {
+      const r = await readFile(f, cleanup(), setStatus);
+      await addReading(r.title, r.paras, 'file', '', { original: library ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null });
+    }
     catch (e) { setStatus(e.message || 'Could not read that file.', true); }
   }
 }
@@ -934,7 +945,8 @@ async function importNativeFile(path, name, title) {
   if (!res.ok) throw new Error(`Could not open ${name}.`);
   const file = new File([await res.blob()], name || 'document');
   const r = await readFile(file, cleanup(), setStatus);
-  await addReading(GENERIC_NAME.test(r.title) && title && !GENERIC_NAME.test(title) ? title : r.title, r.paras, 'file');
+  await addReading(GENERIC_NAME.test(r.title) && title && !GENERIC_NAME.test(title) ? title : r.title, r.paras, 'file', '',
+    { original: library ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) } : null });
 }
 async function importUrl(url, title) {
   setStatus('Getting the page…');
@@ -946,9 +958,112 @@ async function importUrl(url, title) {
 if (nat) {
   // Launch: shared items win (the newest opens); otherwise reopen where you were.
   importInbox().then(n => { if (!n) resync(); });
-  natp.app.addListener('appStateChange', ({ isActive }) => { if (isActive) importInbox().then(n => { if (!n) resync(); }); else flushPos(); });
+  natp.app.addListener('appStateChange', ({ isActive }) => {
+    if (isActive) importInbox().then(n => { if (!n) resync(); }).then(() => syncLibrary());
+    else { flushPos(); if (library) library.flush(); }
+  });
   nat.plugin.addListener('inbox', () => importInbox());
 }
+
+// ---------- library folder (iCloud Drive, Google Drive, Dropbox, or a folder on the computer) ----------
+// The folder holds the library as plain files (library.js); IndexedDB is the local copy. Desktop
+// Chrome and Edge use the File System Access API; the iPhone app uses a folder picked in Files.
+const LIB_OK = NATIVE || webFolderSupported();
+const DEVICE = NATIVE ? 'iPhone' : IS_EXT ? 'Chrome extension' : 'Browser';
+$('libbox').hidden = !LIB_OK;
+function libUi(note, err) {
+  $('libnote').textContent = note || (library ? `Library folder: ${libName}.` : 'Your library lives on this device only.');
+  $('libnote').className = 'note' + (err ? ' err' : '');
+  $('libpick').textContent = library ? 'Choose another folder…' : 'Choose folder…';
+  $('libsync').hidden = !library; $('liboff').hidden = !library;
+}
+// A dropped file: read it like an import, without opening it.
+async function importDoc(name, bytes) {
+  const r = await readFile(new File([bytes], name), cleanup(), () => {});
+  return addReading(r.title, r.paras, 'file', '', { open: false });
+}
+// Pick the library inside what was chosen: the folder itself if it is one already (or is named
+// Cheepify), otherwise a Cheepify folder inside it, so choosing "iCloud Drive" doesn't litter it.
+async function libBase(fs, name) {
+  if (/^cheepify$/i.test(name)) return '';
+  return (await fs.list('')).some(e => e.name === 'library.json') ? '' : 'Cheepify';
+}
+async function connectLibrary(fs, name) {
+  library = createLibrary(fs, store.quiet, { device: DEVICE, importDoc });
+  libName = name;
+  store.setMirror(library.mirror);
+  libUi();
+  await syncLibrary(true);
+}
+function disconnectLibrary() {
+  if (library) library.flush();
+  library = null; libName = ''; store.setMirror(null); libUi();
+}
+async function syncLibrary(force) {
+  if (!library || libBusy || (!force && Date.now() - libLast < 5000)) return;
+  libBusy = true; libLast = Date.now();
+  libUi(`Syncing with ${libName}…`);
+  try {
+    const r = await library.scan();
+    await refresh();
+    if (doc && !lib.some(d => d.id === doc.id)) closeDoc();
+    const bits = [r.added && `${r.added} added`, r.imported && `${r.imported} imported`, r.removed && `${r.removed} removed`, r.written && `${r.written} saved to the folder`].filter(Boolean);
+    libUi(`Library folder: ${libName}. Synced ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${bits.length ? ' (' + bits.join(', ') + ')' : ''}.`);
+  } catch (e) {
+    console.error(e);
+    libUi(`Couldn't sync with ${libName}: ${e.message || e}`, true);
+  }
+  libBusy = false;
+}
+async function startLibrary() {
+  if (!LIB_OK) return;
+  libUi();
+  try {
+    if (NATIVE) {
+      const r = await nat.plugin.libInfo();
+      if (r.name) { const raw = nativeFs(nat.plugin); await connectLibrary(nativeFs(nat.plugin, await libBase(raw, r.name)), r.name); }
+      return;
+    }
+    const saved = await store.getKV('libHandle', null);
+    if (!saved) return;
+    const perm = await saved.handle.queryPermission({ mode: 'readwrite' });
+    if (perm === 'granted') await connectLibrary(webFs(saved.handle, saved.base), saved.handle.name);
+    else { $('libgrant').hidden = false; libUi(`Tap Reconnect to keep using ${saved.handle.name}.`); }
+  } catch (e) { libUi(`Couldn't open the library folder: ${e.message || e}`, true); }
+}
+$('libpick').onclick = async () => {
+  try {
+    if (NATIVE) {
+      const r = await nat.plugin.libChoose();
+      if (r.cancelled) return;
+      if (library) await library.flush();
+      const raw = nativeFs(nat.plugin);
+      await connectLibrary(nativeFs(nat.plugin, await libBase(raw, r.name)), r.name);
+    } else {
+      const handle = await showDirectoryPicker({ id: 'cheepify-library', mode: 'readwrite' });
+      if (library) await library.flush();
+      const base = await libBase(webFs(handle), handle.name);
+      await store.setKV('libHandle', { handle, base });
+      $('libgrant').hidden = true;
+      await connectLibrary(webFs(handle, base), handle.name);
+    }
+  } catch (e) { if (e.name !== 'AbortError') libUi(`Couldn't use that folder: ${e.message || e}`, true); }
+};
+$('libgrant').onclick = async () => {
+  const saved = await store.getKV('libHandle', null);
+  if (!saved) return;
+  if (await saved.handle.requestPermission({ mode: 'readwrite' }) !== 'granted') return;
+  $('libgrant').hidden = true;
+  await connectLibrary(webFs(saved.handle, saved.base), saved.handle.name);
+};
+$('libsync').onclick = () => syncLibrary(true);
+$('liboff').onclick = async () => {
+  disconnectLibrary();
+  if (NATIVE) await nat.plugin.libForget(); else await store.setKV('libHandle', null);
+  libUi('Your library lives on this device only. Your readings stay here, and the folder keeps its copy.');
+};
+if (!NATIVE) document.addEventListener('visibilitychange', () => { if (!document.hidden) syncLibrary(); else if (library) library.flush(); });
+startLibrary();
 
 // ---------- reader: swipe from the left edge to go back ----------
 {

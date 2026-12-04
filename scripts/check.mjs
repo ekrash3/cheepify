@@ -102,6 +102,57 @@ await check('voices get normalized text; the reader shows it as written', async 
   assert.ok((await sentences()).includes('In 2019 the market grew 12.5% to $4.2 billion, about 3x the 1990-1995 average.'));
 });
 
+// The library folder, with the browser's private file system standing in for a picked folder
+// (same FileSystemDirectoryHandle API, no picker needed).
+await check('library folder: saves readings, imports a dropped file, follows another device', async () => {
+  await page.click('#back').catch(() => {});
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const lib = await root.getDirectoryHandle('Cheepify', { create: true });
+    const w = await (await lib.getFileHandle('dropped-note.txt', { create: true })).createWritable();
+    await w.write('A dropped file becomes a reading. It has two sentences.'); await w.close();
+    const db = await new Promise((ok, no) => { const r = indexedDB.open('cheepify', 1); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+    await new Promise((ok, no) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put({ k: 'libHandle', v: { handle: lib, base: '' } }); t.oncomplete = ok; t.onerror = () => no(t.error); });
+    db.close();
+  });
+  await page.reload();
+  await page.waitForFunction(() => /Synced/.test(document.getElementById('libnote').textContent), { timeout: 20000 });
+  const files = await page.evaluate(async () => {
+    const lib = await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify');
+    const out = [];
+    for await (const [n, h] of lib.entries()) out.push(n);
+    const R = await lib.getDirectoryHandle('Readings');
+    for await (const [d, h] of R.entries()) for await (const [f] of h.entries()) out.push(d + '/' + f);
+    return out.sort();
+  });
+  const titles = await page.$$eval('#lib [data-id]', l => l.length);
+  assert.ok(files.includes('library.json') && files.includes('README.txt'), JSON.stringify(files));
+  assert.ok(!files.includes('dropped-note.txt'), 'dropped file not moved: ' + JSON.stringify(files));
+  assert.ok(files.some(f => /^dropped-note-.*\/original\.txt$/.test(f)), JSON.stringify(files));
+  assert.equal(files.filter(f => f.endsWith('/reading.json')).length, titles);
+  assert.ok(files.filter(f => f.endsWith('/notes.md')).length === titles);
+
+  // Another device moves the dropped reading to a folder and reads to sentence 1.
+  await page.evaluate(async () => {
+    const R = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify')).getDirectoryHandle('Readings');
+    for await (const [d, h] of R.entries()) if (d.startsWith('dropped-note-')) {
+      const st = JSON.parse(await (await (await h.getFileHandle('state.json')).getFile()).text());
+      const w = await (await h.getFileHandle('state.json')).createWritable();
+      await w.write(JSON.stringify({ ...st, pos: 1, folder: 'From my phone', st: Date.now() + 1e6, device: 'iPhone' })); await w.close();
+    }
+  });
+  await page.$eval('#libnote', e => { e.textContent = ''; });
+  await page.$eval('#libsync', e => e.click()); // inside the closed Settings panel
+  await page.waitForFunction(() => /Synced/.test(document.getElementById('libnote').textContent));
+  const row = await page.evaluate(async () => {
+    const db = await new Promise(ok => { const r = indexedDB.open('cheepify', 1); r.onsuccess = () => ok(r.result); });
+    const all = await new Promise(ok => { const r = db.transaction('readings').objectStore('readings').getAll(); r.onsuccess = () => ok(r.result); });
+    db.close();
+    return all.find(d => d.title.startsWith('dropped-note'));
+  });
+  assert.equal(row.pos, 1); assert.equal(row.folder, 'From my phone');
+});
+
 await check('no page errors', async () => { assert.deepEqual(errors, []); });
 
 await b.close();
