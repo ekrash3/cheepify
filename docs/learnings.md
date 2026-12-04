@@ -65,6 +65,11 @@ Newest context first within each section. Dates are when the thing was learned o
 - **`devicectl device copy to` can't create folders** in an app's App Group container, so it can't fake a Share Extension inbox. Use the Files share sheet, or the library folder, to get files onto the phone.
 - **A closed `<details>` hides its buttons from puppeteer's `page.click`;** click with `$eval(e => e.click())`.
 
+## Audio
+
+- **"Hiss" on the phone: check level before filtering.** A 9 kHz low-pass made Kokoro sound worse (the maintainer preferred the unfiltered clip; reverted). The phone's own cached Kokoro audio (pulled off the device with `devicectl device copy from`, `Library/Caches/cheepify-audio/<reading>/*.pcm`, 16-bit 24 kHz mono) matches a Mac render of the same model, but peaks at only 0.35 to 0.45, about 8 dB below the normalized clip he preferred. `Loudness` in `CheepifyKokoro.swift` adds a fixed +7 dB with a soft limiter. Cache key prefix "v3" so older audio is regenerated.
+- **Render Kokoro on the Mac to compare:** `uv venv -p 3.12` then `uv pip install sherpa-onnx==1.13.8 numpy scipy soundfile` (no wheels for newer Pythons), and point `OfflineTtsKokoroModelConfig` at `ios/App/App/kokoro/`.
+
 ## Process notes
 
 - **The maintainer works across this chat (planning) and Claude Code on his Mac (building).** Plans go in `docs/*.md` and issues; Claude Code builds from them and reports a phone test list.

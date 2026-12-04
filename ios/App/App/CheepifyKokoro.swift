@@ -129,7 +129,7 @@ final class KokoroEngine {
         }
         guard let tts = tts else { return [] }
         let t0 = CFAbsoluteTimeGetCurrent()
-        let samples = tts.generate(text: text, sid: sid, speed: max(0.7, min(2.0, speed))).samples
+        let samples = Loudness.apply(tts.generate(text: text, sid: sid, speed: max(0.7, min(2.0, speed))).samples)
         let audio = Double(samples.count) / Self.sampleRate
         if audio > 0.3 {
             let r = (CFAbsoluteTimeGetCurrent() - t0) / audio
@@ -140,6 +140,23 @@ final class KokoroEngine {
             #endif
         }
         return samples
+    }
+}
+
+/// Kokoro's raw output peaks around 0.35 to 0.45 of full scale, about 8 dB quieter than it could be,
+/// so the phone's volume ends up high and its hiss with it. A fixed gain (the same for every
+/// sentence, so loudness stays even) with a soft limiter for the rare peak that would clip.
+enum Loudness {
+    static let gain: Float = 2.2      // about +7 dB
+    static let knee: Float = 0.8
+
+    static func apply(_ x: [Float]) -> [Float] {
+        x.map { v in
+            let y = v * gain, a = abs(y)
+            guard a > knee else { return y }
+            let over = (1 - knee) * Float(tanh(Double((a - knee) / (1 - knee))))
+            return y < 0 ? -(knee + over) : knee + over
+        }
     }
 }
 
@@ -159,7 +176,8 @@ final class AudioCache {
     }
 
     static func key(_ text: String, sid: Int, speed: Float) -> String {
-        let d = SHA256.hash(data: Data("\(sid)|\(String(format: "%.2f", speed))|\(text)".utf8))
+        // "v3": audio made with the loudness gain (older cached audio is quieter).
+        let d = SHA256.hash(data: Data("v3|\(sid)|\(String(format: "%.2f", speed))|\(text)".utf8))
         return d.prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
