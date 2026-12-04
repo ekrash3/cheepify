@@ -49,9 +49,13 @@ for (const [label, E] of Object.entries(ENGINES)) {
   // Record what the device voice is asked to say (headless browsers have no voices).
   await ctx.addInitScript(() => {
     window.__spoken = [];
+    // These checks use a device voice; npm run check:kokoro covers the natural voice.
+    try { if (!localStorage.getItem('cheepify.prefs')) localStorage.setItem('cheepify.prefs', JSON.stringify({ voice: 'd:test', webKokoro: true })); } catch {}
     if (window.SpeechSynthesis) SpeechSynthesis.prototype.speak = function (u) { window.__spoken.push(u.text); setTimeout(() => u.onend && u.onend(), 5); };
   });
   await page.goto(url + '/app/index.html');
+  // The service worker takes over and the page reloads once, cross-origin isolated (see sw.js).
+  await page.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => console.log('     (not cross-origin isolated)'));
   await page.waitForSelector('#lib');
 
 await check('two-column PDF: columns in order, skipped parts not read', async () => {
@@ -305,7 +309,7 @@ await check('library folder (Chromium): opens a library the iPhone wrote, same f
   const walk = async d => { for (const e of await fsp.readdir(path.join(base, d), { withFileTypes: true })) { const p = d ? d + '/' + e.name : e.name; if (e.isDirectory()) await walk(p); else files.push([p, await fsp.readFile(path.join(base, p), 'utf8')]); } };
   await walk('');
   const c2 = await b.newContext(E.ctx), p2 = await c2.newPage();
-  await p2.goto(url + '/app/index.html'); await p2.waitForSelector('#lib');
+  await p2.goto(url + '/app/index.html'); await p2.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => {}); await p2.waitForSelector('#lib');
   await p2.evaluate(async files => {
     const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('FromPhone', { create: true });
     for (const [p, text] of files) {
@@ -346,7 +350,7 @@ await check('backup and restore', async () => {
   });
   const [dl] = await Promise.all([page.waitForEvent('download'), page.$eval('#export', e => e.click())]);
   const c2 = await b.newContext(E.ctx), p2 = await c2.newPage();
-  await p2.goto(url + '/app/index.html'); await p2.waitForSelector('#lib');
+  await p2.goto(url + '/app/index.html'); await p2.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => {}); await p2.waitForSelector('#lib');
   await p2.setInputFiles('#importf', await dl.path());
   await p2.waitForFunction(n => /Restored (\d+)/.test(document.getElementById('status').textContent) && +document.getElementById('status').textContent.match(/\d+/)[0] === n, n);
   await p2.waitForSelector('#lib li.fold, #lib li.r');

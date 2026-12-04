@@ -476,7 +476,7 @@ const dev = createDeviceEngine(hooks);
 const kok = kokoroSupported() && !NATIVE ? createKokoroEngine(hooks) : null;
 const natp = NATIVE ? await nativePlugins().catch(e => { console.error(e); return null; }) : null;
 const nat = natp ? createNativeEngine(natp.speech, hooks) : null;
-const isKokoro = () => prefs.voice.startsWith('k:') && kok && prefs.kokoro;
+const isKokoro = () => prefs.voice.startsWith('k:') && !!kok;
 const engine = () => nat || (isKokoro() ? kok : dev);
 const haltAll = () => { dev.stop(); kok && kok.stop(); nat && nat.stop(); };
 const effRate = () => Math.min(engine().maxRate, prefs.rate);
@@ -489,6 +489,19 @@ function play() {
   if (!doc) return;
   if (!nat && !isKokoro() && !synth) { pnote('This browser has no built-in voices. Try Chrome, Safari or Edge.'); return; }
   playing = true; icon(); grabLock();
+  // Web: the natural voice downloads on the first play, then playback starts.
+  if (isKokoro() && kState !== 'ready') {
+    ensureKokoro().then(ok => {
+      if (!playing) return;
+      if (!ok) { useDeviceVoice(); }
+      engine().setRate(effRate()); engine().start(SP, cur);
+    }).catch(e => {
+      pnote(`The natural voice couldn't load (${e.message}), so a device voice is reading instead.`);
+      useDeviceVoice();
+      if (playing) { engine().setRate(effRate()); engine().start(SP, cur); }
+    });
+    return;
+  }
   if (nat && nat.isKokoro && natKokoro && natKokoro.status === 'loading') pnote('Preparing the Kokoro voice… The first launch measures this phone, which takes a few seconds.');
   engine().setRate(effRate());
   engine().start(SP, cur);
@@ -564,7 +577,7 @@ $('expbtn').onclick = () => {
     estimateExport();
   } else {
     $('exvoice').value = prefs.voice.startsWith('k:') ? prefs.voice.slice(2) : 'af_heart';
-    $('exstatus').textContent = prefs.kokoro ? '' : 'The first export downloads the Kokoro model (about 90 MB) once.';
+    $('exstatus').textContent = kState === 'ready' ? '' : 'The first export downloads the natural voice model (about 90 MB) once.';
   }
   $('exbar').hidden = true; $('exgo').hidden = false; $('excancel').textContent = 'Close';
   $('expsheet').hidden = false;
@@ -622,9 +635,9 @@ $('exgo').onclick = async () => {
   $('exgo').hidden = true; $('excancel').textContent = 'Cancel';
   try {
     if (nat) await nativeExport(job); else {
-    if (!prefs.kokoro) { prefs.kokoro = true; $('kokoro').checked = true; savePrefs(); buildVoices(); }
-    $('exstatus').textContent = 'Loading the Kokoro voice…';
-    await loadKokoro(p => { if (p.status === 'progress' && p.total) $('exstatus').textContent = `Downloading the Kokoro model… ${Math.round(100 * p.loaded / p.total)}%`; });
+    $('exstatus').textContent = 'Loading the natural voice…';
+    const watch = setInterval(() => { if (kState === 'loading') $('exstatus').textContent = $('kstatus').textContent; }, 300);
+    try { if (!(await ensureKokoro())) throw new Error('the natural voice is needed for MP3 export'); } finally { clearInterval(watch); }
     await loadScript('lame.min.js');
     const { a, b, part } = exportRange();
     const voice = $('exvoice').value, speed = +$('exspeed').value, out = [];
@@ -701,7 +714,7 @@ function buildVoices() {
   const opt = v => `<option value="d:${esc(vkey(v))}">${esc(v.name.replace(/\s*\(.*?\)\s*/g, ' ').trim())}${qual(v)} · ${esc(v.lang)}</option>`;
   let h = '';
   if (kv.length) h += '<optgroup label="Natural (Kokoro)">' + kv.map(v => `<option value="d:${esc(v.id)}">${esc(v.name)} · ${v.lang === 'en-GB' ? 'UK' : 'US'}</option>`).join('') + '</optgroup>';
-  if (kok && prefs.kokoro) h += '<optgroup label="Natural (Kokoro, on this device)">' + KOKORO_VOICES.map(([id, n, a]) => `<option value="k:${id}">${n} · ${a}</option>`).join('') + '</optgroup>';
+  if (kok) h += '<optgroup label="Natural (Kokoro, runs on this device)">' + KOKORO_VOICES.map(([id, n, a]) => `<option value="k:${id}">${n} · ${a}</option>`).join('') + '</optgroup>';
   if (best.length) h += '<optgroup label="Best on this device">' + sortV(best).map(opt).join('') + '</optgroup>';
   for (const [g, { v }] of [...groups.entries()].sort((a, b) => (b[1].base === lang) - (a[1].base === lang) || a[0].localeCompare(b[0])))
     h += `<optgroup label="${esc(g)}">` + sortV(v).map(opt).join('') + '</optgroup>';
@@ -712,7 +725,12 @@ function buildVoices() {
   const fallback = best[0] ? 'd:' + vkey(sortV(best)[0]) : (vals.find(v => !v.startsWith('d:kokoro:')) || vals[0] || '');
   // In the iPhone app Kokoro (Heart) is the default voice, once, even if a device voice was saved before.
   if (nat && kv.length && !prefs.nativeKokoro) { prefs.nativeKokoro = true; prefs.voice = KOKORO_DEFAULT; savePrefs(); }
-  if (!vals.includes(prefs.voice)) prefs.voice = (kok && prefs.kokoro) ? 'k:af_heart' : vals.includes(KOKORO_DEFAULT) ? KOKORO_DEFAULT : fallback;
+  // On the web Kokoro (Heart) is the default voice too, once; a device voice chosen later sticks.
+  if (kok && !prefs.webKokoro) { prefs.webKokoro = true; if (!prefs.voice.startsWith('d:')) prefs.voice = 'k:af_heart'; savePrefs(); }
+  const wantDevice = prefs.voice.startsWith('d:') && !prefs.voice.startsWith('d:kokoro:');
+  // No device voice listed (yet)? '' is the browser's default voice.
+  const devFallback = best[0] ? 'd:' + vkey(sortV(best)[0]) : (vals.find(v => v.startsWith('d:') && !v.startsWith('d:kokoro:')) || '');
+  if (!vals.includes(prefs.voice) && !(wantDevice && !devFallback)) prefs.voice = wantDevice ? devFallback : kok ? 'k:af_heart' : vals.includes(KOKORO_DEFAULT) ? KOKORO_DEFAULT : fallback;
   $('voice').value = prefs.voice;
   (nat || dev).setVoice(every.find(v => 'd:' + vkey(v) === prefs.voice) || null);
   if (nat && natKokoro && natKokoro.status === 'failed') {
@@ -757,26 +775,61 @@ $('voice').onchange = e => {
   if (was) play();
 };
 
-// Kokoro opt-in
+// ---------- Kokoro on the web: the default voice, downloaded on the first play ----------
+// kState: 'none' (not downloaded this session), 'loading', 'ready'. The browser caches the model,
+// so after the first time "loading" is quick and needs no network.
+let kState = 'none', kLoading = null;
 if (!kok) $('kokorobox').hidden = true;
-$('kokoro').checked = !!prefs.kokoro;
-async function enableKokoro() {
-  $('kstatus').textContent = 'Downloading the Kokoro model…';
-  try {
-    await loadKokoro(p => {
-      if (p.status === 'progress' && p.total) $('kstatus').textContent = `Downloading the Kokoro model… ${Math.round(100 * p.loaded / p.total)}%`;
-    });
-    $('kstatus').textContent = 'Kokoro voices are ready. Pick one from the voice menu.';
-  } catch (e) {
-    $('kstatus').textContent = 'Kokoro could not load: ' + e.message;
-  }
+// Mobile data or Data Saver: ask before a 90 MB download.
+const metered = () => { const c = navigator.connection; return !!(c && (c.saveData || c.type === 'cellular' || /(^|-)(2g|3g)$/.test(c.effectiveType || ''))); };
+function askKokoro() {
+  return new Promise(ok => {
+    $('ksheet').hidden = false; $('kyes').focus();
+    const done = v => { $('ksheet').hidden = true; $('kyes').onclick = $('kno').onclick = null; ok(v); };
+    $('kyes').onclick = () => done(true); $('kno').onclick = () => done(false);
+  });
 }
-$('kokoro').onchange = () => {
-  prefs.kokoro = $('kokoro').checked;
-  if (prefs.kokoro) { prefs.voice = 'k:af_heart'; enableKokoro(); } else if (prefs.voice.startsWith('k:')) prefs.voice = '';
-  savePrefs(); stopAll(); buildVoices();
-};
-if (kok && prefs.kokoro) enableKokoro();
+// Progress across all the model's files, as one percentage.
+function kokoroProgress() {
+  const files = new Map();
+  return p => {
+    if (p.status !== 'progress' || !p.total) return;
+    files.set(p.file, [p.loaded, p.total]);
+    let a = 0, b = 0; for (const [l, t] of files.values()) { a += l; b += t; }
+    // Files report one at a time, so measure against the whole model (about 92 MB) to keep it rising.
+    const msg = `Downloading the natural voice (one time, about 90 MB)… ${Math.min(99, Math.round(100 * a / Math.max(b, 92e6)))}%`;
+    $('kstatus').textContent = msg;
+    if (playing || kLoading) pnote(msg);
+  };
+}
+async function ensureKokoro(fromButton) {
+  if (kState === 'ready') return true;
+  if (!kLoading) {
+    if (!fromButton && metered() && !prefs.kokoroOk && !(await askKokoro())) return false;
+    prefs.kokoroOk = true; savePrefs();
+    kState = 'loading'; $('pnalt').hidden = false;
+    pnote('Getting the natural voice ready…');
+    kLoading = loadKokoro(kokoroProgress()).then(() => {
+      kState = 'ready'; $('pnalt').hidden = true;
+      $('kstatus').textContent = 'The natural voice is downloaded and works offline.'; $('kdl').hidden = true;
+      pnote(IDLE_NOTE);
+    }, e => { kState = 'none'; kLoading = null; $('pnalt').hidden = true; $('kstatus').textContent = 'The natural voice could not load: ' + e.message; throw e; });
+  }
+  await kLoading;
+  return true;
+}
+// One tap from the natural voice to the best device voice.
+function useDeviceVoice() {
+  const d = [...$('voice').options].map(o => o.value).find(v => v.startsWith('d:') && !v.startsWith('d:kokoro:'));
+  $('pnalt').hidden = true;
+  // 'd:' with no name is the browser's default voice, for browsers that don't list theirs.
+  prefs.voice = d || 'd:'; savePrefs(); if (d) $('voice').value = d;
+  (nat || dev).setVoice(allVoices.find(v => 'd:' + vkey(v) === d) || null);
+  showRate();
+  return true;
+}
+$('devswitch').onclick = () => { const was = playing; stopAll(); if (useDeviceVoice() && was) play(); };
+$('kdl').onclick = () => ensureKokoro(true).catch(() => {});
 
 // ---------- notes ----------
 let notes = [], nAt = 0, nWas = false, noClick = 0, pendNote = null;
@@ -1141,7 +1194,20 @@ for (const [k, v] of Object.entries(DEFAULT_CLEANUP)) { const id = 'o' + k[0].to
 $('oShowskip').checked = prefs.showSkips;
 $('oShowskip').onchange = () => { prefs.showSkips = $('oShowskip').checked; savePrefs(); $('art').classList.toggle('noskip', !prefs.showSkips); };
 setFs(0); buildVoices(); refresh();
-if (!IS_EXT && !NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!IS_EXT && !NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // The first visit isn't cross-origin isolated until the service worker serves the page (see sw.js).
+  // Reload once when it takes over, but only in the first seconds, before you've done anything;
+  // otherwise it applies on the next visit.
+  const t0 = Date.now();
+  let touched = false;
+  ['pointerdown', 'keydown', 'change'].forEach(t => addEventListener(t, () => { touched = true; }, { once: true, capture: true }));
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (globalThis.crossOriginIsolated || touched || Date.now() - t0 > 4000 || doc || $('paste').value || sessionStorage.getItem('coiReload')) return;
+    sessionStorage.setItem('coiReload', '1');
+    location.reload();
+  });
+}
 
 // ---------- iPhone app: catch up with the native player ----------
 async function resync() {

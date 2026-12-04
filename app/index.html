@@ -58,7 +58,8 @@
     <details id="voicebox">
       <summary>Voices</summary>
       <div id="kokorobox">
-        <label class="ck"><input type="checkbox" id="kokoro"> Use the natural Kokoro voices. They run on this device, and the first time you switch them on the model downloads once (about 90 MB).</label>
+        <p class="note">The natural voices (Kokoro, Heart by default) run on this device. The first time you play one, the voice model downloads once from Hugging Face (about 90 MB); after that it works offline. Device voices are in the same menu.</p>
+        <div class="row"><button class="ghost sm" id="kdl">Download the natural voice now</button></div>
         <p class="note" id="kstatus"></p>
       </div>
       <ul class="tips">
@@ -138,6 +139,16 @@
   </div>
 </div>
 
+<div class="sheet" id="ksheet" hidden>
+  <div class="sin" role="dialog" aria-modal="true" aria-labelledby="ksh">
+    <h3 id="ksh">Download the natural voice?</h3>
+    <p>The natural voice needs a one-time download of about 90 MB. You seem to be on mobile data or Data Saver.</p>
+    <div class="row">
+      <button class="pill" id="kyes">Download</button>
+      <button class="ghost" id="kno">Use a device voice</button>
+    </div>
+  </div>
+</div>
 <div class="sheet" id="pmenu" hidden>
   <div class="sin" role="dialog" aria-modal="true" aria-labelledby="pmh">
     <h3 id="pmh" class="sr-only">Sentence menu</h3>
@@ -231,6 +242,7 @@
     <div class="sleeprow" id="sleeprow" hidden><span id="sleepleft"></span><button class="ghost sm" id="sleepplus">+5 min</button><button class="ghost sm" id="sleepoff">Turn off</button></div>
     <div class="note kdebug" id="kdebug" hidden></div>
     <div class="note" id="pnote">Keep the screen on while listening. Phones pause web audio when locked.</div>
+    <div class="note pnalt" id="pnalt" hidden><button class="ghost sm" id="devswitch">Use a device voice instead</button></div>
   </div>
 </div>
 <script type="module" src="js/main.js"></script>
