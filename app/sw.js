@@ -1,5 +1,5 @@
 // Offline support for the installed web app. Bump VERSION when files change.
-const VERSION = 'cheepify-v22';
+const VERSION = 'cheepify-v23';
 const FILES = [
   './', 'index.html', 'privacy.html', 'styles.css', 'manifest.webmanifest',
   'js/main.js', 'js/text.js', 'js/importers.js', 'js/pdf-layout.js', 'js/speak.js', 'js/store.js', 'js/library.js', 'js/library-fs.js', 'js/notebook.js', 'js/locked.js', 'js/sample.js', 'js/speech.js', 'js/kokoro-worker.js',

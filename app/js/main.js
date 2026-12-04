@@ -14,6 +14,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const IS_EXT = !!(globalThis.chrome && chrome.runtime && chrome.runtime.id);
 document.querySelectorAll('.ext-only').forEach(e => e.hidden = !IS_EXT);
 document.querySelectorAll('.web-only').forEach(e => e.hidden = IS_EXT || NATIVE);
+// Chrome extensions only exist on computers: no extension tip on phones and tablets.
+if (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent))) $('linkhint').hidden = true;
 document.querySelectorAll('.native-only').forEach(e => e.hidden = !NATIVE);
 document.querySelectorAll('.not-native').forEach(e => e.hidden = NATIVE);
 const TOUCH = matchMedia('(hover:none)').matches;
@@ -29,6 +31,7 @@ const DEBUG_URL = /[?&]debug=1/.test(location.search);
 const prefs = Object.assign({ rate: 1, voice: '', fs: 20, folder: 'all', kokoro: false, nativeKokoro: false, showSkips: true }, (() => { try { return JSON.parse(localStorage.getItem(PKEY)) || {}; } catch { return {}; } })());
 if (DEBUG_URL) prefs.kdebug = true;
 const savePrefs = () => { try { localStorage.setItem(PKEY, JSON.stringify(prefs)); } catch {} };
+if (DEBUG_URL) savePrefs(); // keep it on through reloads; untick it in Voices to turn it off
 const setStatus = (t, err) => { $('status').textContent = t; $('status').className = 'status' + (err ? ' err' : ''); };
 const pnote = t => { $('pnote').textContent = t; };
 pnote(IDLE_NOTE);
