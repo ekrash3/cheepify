@@ -18,6 +18,9 @@ const ENGINES = {
 };
 const only = process.argv[2];
 const { server, url } = await serve();
+// CHEEPIFY_URL=https://ekrash3.github.io/cheepify/ checks the hosted app instead of a local copy.
+const APP = process.env.CHEEPIFY_URL || url + '/app/index.html';
+const BASE = process.env.CHEEPIFY_URL ? new URL('.', process.env.CHEEPIFY_URL).href.replace(/\/$/, '') : url + '/app';
 let failedTotal = 0;
 
 for (const [label, E] of Object.entries(ENGINES)) {
@@ -53,7 +56,7 @@ for (const [label, E] of Object.entries(ENGINES)) {
     try { if (!localStorage.getItem('cheepify.prefs')) localStorage.setItem('cheepify.prefs', JSON.stringify({ voice: 'd:test', webKokoro: true })); } catch {}
     if (window.SpeechSynthesis) SpeechSynthesis.prototype.speak = function (u) { window.__spoken.push(u.text); setTimeout(() => u.onend && u.onend(), 5); };
   });
-  await page.goto(url + '/app/index.html');
+  await page.goto(APP);
   // The service worker takes over and the page reloads once, cross-origin isolated (see sw.js).
   await page.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => console.log('     (not cross-origin isolated)'));
   await page.waitForSelector('#lib');
@@ -341,7 +344,7 @@ await check('library folder (Chromium): opens a library the iPhone wrote, same f
   const walk = async d => { for (const e of await fsp.readdir(path.join(base, d), { withFileTypes: true })) { const p = d ? d + '/' + e.name : e.name; if (e.isDirectory()) await walk(p); else files.push([p, await fsp.readFile(path.join(base, p), 'utf8')]); } };
   await walk('');
   const c2 = await b.newContext(E.ctx), p2 = await c2.newPage();
-  await p2.goto(url + '/app/index.html'); await p2.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => {}); await p2.waitForSelector('#lib');
+  await p2.goto(APP); await p2.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => {}); await p2.waitForSelector('#lib');
   await p2.evaluate(async files => {
     const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('FromPhone', { create: true });
     for (const [p, text] of files) {
@@ -382,7 +385,7 @@ await check('backup and restore', async () => {
   });
   const [dl] = await Promise.all([page.waitForEvent('download'), page.$eval('#export', e => e.click())]);
   const c2 = await b.newContext(E.ctx), p2 = await c2.newPage();
-  await p2.goto(url + '/app/index.html'); await p2.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => {}); await p2.waitForSelector('#lib');
+  await p2.goto(APP); await p2.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => {}); await p2.waitForSelector('#lib');
   await p2.setInputFiles('#importf', await dl.path());
   await p2.waitForFunction(n => /Restored (\d+)/.test(document.getElementById('status').textContent) && +document.getElementById('status').textContent.match(/\d+/)[0] === n, n);
   await p2.waitForSelector('#lib li.fold, #lib li.r');
@@ -506,7 +509,7 @@ await check('folders: list, hold-drag to move and reorder, rename, complete', as
 
 await check('first run, install tip, import errors, offline', async () => {
   const c3 = await b.newContext(E.ctx), p3 = await c3.newPage();
-  await p3.goto(url + '/app/index.html');
+  await p3.goto(APP);
   await p3.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => {});
   await p3.waitForSelector('#welcome:not([hidden])');
   // The install tip shows on iPhone Safari only, until dismissed.

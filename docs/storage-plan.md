@@ -1,5 +1,7 @@
 # Library location: build plan (next phase)
 
+> **Status (2026-12-04): built** for the iPhone app (Files folder picker, which reaches iCloud Drive on the free Personal Team) and desktop Chrome and Edge (File System Access), with one shared format and sync engine (`app/js/library.js`). Differences: Cheepify folders are directories (format 2) instead of a flat `Readings/`; files dropped into a folder are imported; no `NSFilePresenter` watching (sync on launch, return to the app, and pull down).
+
 Build brief for Claude Code. **Start after** the iPhone app with native Kokoro has been installed and tested on the maintainer's phone (see `docs/ios-app-plan.md`).
 
 ## Goal

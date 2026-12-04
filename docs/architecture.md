@@ -6,7 +6,7 @@ Status as of 2026-12-03 (branch `ios-app`, reading-quality round: issues #6, #10
 
 ```
 app/  (plain HTML, CSS, ES modules; no build step)
-  ├── served as-is ............ web app (GitHub Pages when public), installable, offline via sw.js
+  ├── served as-is ............ web app (https://ekrash3.github.io/cheepify/), installable, offline via sw.js
   ├── copied + extension/ ..... Chrome extension (side panel), by scripts/build-extension.mjs
   └── copied by Capacitor ..... iPhone app (ios/), with native plugins for playback and import
 ```
@@ -17,16 +17,23 @@ The UI, library, importers, cleanup, notes, folders and sleep timer are all the 
 
 | Module | Job |
 |---|---|
-| `main.js` | UI: library, folders, reader, notes, Notebook-to-be, sleep timer, MP3 export, mini player, shell detection (web, extension, native). |
+| `main.js` | UI: library (collapsible folders, hold-drag, complete), reader, long-press menu, notes, Notebook screen, sleep timer, MP3 export, locked listening, pronunciations, mini player, first run, dialogs and focus, shell detection (web, extension, native). |
+| `notebook.js` | The Notebook (#18): `groupNotes` (folders, then Unfiled; newest activity first; search and folder filter) and Markdown export (one reading = its `notes.md`; a folder or everything nests headings). Pure, unit-tested. |
+| `locked.js` | Locked listening and audio polish: `planRange` and `estimate`, `renderSegment` (batched Kokoro calls split at the pause by `splitParts`, `polish` = loudness to -16 dBFS voiced RMS, soft limiter, fades; `pauseAfter` by punctuation; lamejs at 64 kbps; a `{ i, t }` timing map), `sentenceAt`, and the IndexedDB segment cache (`cheepify-audio`, 500 MB, least recently used out). Shared by MP3 export. |
+| `sample.js` | The built-in sample reading for first visits. |
 | `text.js` | Cleanup (citations, footnote numbers, URLs), skipped text (blocks and inline bits, the references or notes section up to the next chapter, heading-free bibliography runs), sentence splitting (`Intl.Segmenter`, long sentences split at ; or ,), heading and chapter markers, outline building and inference, `includeSkips` (put skipped text back and shift positions). |
 | `pdf-layout.js` | Pure functions (unit-tested): text items to lines in reading order. Columns are found recursively from a gutter that text sits on both sides of and almost nothing crosses; full-width lines split the page into bands, each read left column then right. Rotated text and margin line numbers are set aside. `classifyLines` marks footnotes, captions, tables (aligned cells or number rows), equations and chart text. |
-| `speak.js` | `speakable(text)`: numbers, years, decades, ranges, ordinals, percentages, money, units, dates, times, abbreviations, Roman numerals after numbering words. Applied to every voice; the reader shows the original. |
+| `speak.js` | `applyPronunciations(text, list)` (the editable list, #7), then `speakable(text)`: numbers, years, decades, ranges, ordinals, percentages, money, units, dates, times, abbreviations, Roman numerals after numbering words. Applied to every voice; the reader shows the original. |
 | `importers.js` | PDF (pdf.js items to `pdf-layout.js`; repeated headers and footers found among each page's two highest and two lowest lines by letters only; larger-font headings that don't run full width; bookmarks; paragraphs rebuilt from line gaps and continued across columns, pages and skipped blocks), web pages (`readPage`: Readability, used by the iPhone app and the corpus), Word (mammoth to HTML for headings), EPUB (JSZip: container, OPF spine, nav or NCX table of contents), HTML, text. Vendored libraries load on demand from `app/vendor/`. |
 | `store.js` | IndexedDB: `readings` (metadata), `texts` (sentences and skipped text), `notes`, `kv` (folders). BroadcastChannel keeps tabs and the extension panel in sync. Backup and restore as one JSON file. Every write is mirrored to the library folder when one is chosen; `quiet` is the same writes for the folder to apply without echoing back. |
 | `library.js` | The library folder (issue #17, `storage-plan.md` on `main`): the on-disk format and the sync rules (`createLibrary(fs, store.quiet)`: `scan()`, `mirror` hooks, `flush()`). Pure, unit-tested. |
 | `library-fs.js` | File access for it: `memoryFs` (tests), `webFs` (File System Access, desktop Chrome and Edge, web app and extension), `nativeFs` (the iPhone plugin's `lib*` methods). |
 | `speech.js` | Speech engines behind one interface: `start(S, i)`, `pause()`, `stop()`, `setRate()`, `setVoice()`, with hooks `onSentence(i)` (return `false` to stop, used by the sleep timer), `onEnd`, `onError`, `onBusy`. Engines: device (Web Speech, one utterance per sentence), web Kokoro (kokoro-js in a module worker, AudioContext playback, look-ahead cache), native (forwards to the iOS plugin). |
-| `kokoro-worker.js` | Loads kokoro-js from jsDelivr and the model from Hugging Face (about 90 MB, cached by the browser); web app only. |
+| `kokoro-worker.js` | Loads kokoro-js from jsDelivr and the model from Hugging Face (about 90 MB, cached by the browser); web app only. The default web voice (Heart): `main.js` downloads it on the first play (`ensureKokoro`, asking first on mobile data or Data Saver). |
+
+### Service worker and cross-origin isolation
+
+`app/sw.js` caches the app shell (offline after the first visit) and adds `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` to the app's own responses, which GitHub Pages can't set. Isolation enables SharedArrayBuffer, so onnxruntime-web runs Kokoro on several threads (RTF about 0.6 in Chromium and 0.85 in WebKit on an M-series Mac, against 1.2 and 1.4 single-threaded). The model (Hugging Face) and kokoro-js (jsDelivr) are CORS requests, which isolation allows; the service worker relays jsDelivr files itself because Safari refuses a cross-origin module import in an isolated worker otherwise. The first visit becomes isolated after one reload when the service worker takes over, only in its first four seconds and before any input.
 
 ### Data model
 
@@ -105,12 +112,14 @@ Extension methods on `CheepifySpeech`: `libChoose` (`UIDocumentPickerViewControl
 
 ## Tests
 
-- `npm test`: unit tests with `node --test` for `pdf-layout.js`, `text.js` (skips, cleanup, `includeSkips`), `speak.js` and `library.js` (two fake devices sharing an in-memory folder). No DOM needed.
-- `npm run check`: headless Chrome (puppeteer-core with the installed Chrome) opens the web app, imports `tests/fixtures/two-column.pdf` (generated by `tests/fixtures/make-pdf.mjs`, synthetic) and `sample.html`, and checks reading order, skipped blocks, include and its persistence, the hide toggle, that the device voice gets normalized text, and the library folder end to end (the browser's private file system stands in for a picked folder: readings written, a dropped file imported, a change from another device applied).
+- `npm test`: unit tests with `node --test` for `pdf-layout.js`, `text.js` (skips, cleanup, `includeSkips`, `excludeSentences`), `speak.js` (with pronunciations), `library.js` (two fake devices sharing an in-memory folder), `notebook.js`, `locked.js`, and a hygiene test (no Apple team ID in the Xcode project). No DOM needed.
+- `npm run check`: Playwright runs the web app in Chromium, desktop WebKit and WebKit at iPhone 17 size with touch, with synthetic fixtures (`tests/fixtures/`): reading order, skipped text and including it, normalization, Contents, double-tap, the long-press menu and skips, the end-of-chapter sleep timer, the mini player, pronunciations, the Notebook, folders with hold-drag (mouse and touch), complete, backup and restore, first run, the install tip, import errors, offline, keyboard focus in sheets, and (Chromium) the library folder, including a library the iPhone app wrote (`tests/fixtures/library-from-iphone`). `CHEEPIFY_URL=https://ekrash3.github.io/cheepify/` runs it against the live site.
+- `npm run check:kokoro`: the real model (profiles in `../local/cheepify-pw`): Heart by default, first play with download progress, RTF, MP3 export, locked listening (prepare, play, highlight, Media Session, cache), the data-saver prompt. Also takes `CHEEPIFY_URL`.
+- `npm run check:ext` (after `npm run build:ext`): the built extension in Chromium. `npm run a11y`: axe-core, light and dark, Chromium and WebKit. `npm run perf`: a synthetic 300-page PDF. `npm run screenshots`: README and store images.
 - `npm run corpus`: the maintainer's real readings, outside git in `../local/cheepify-corpus/` (`inputs/`, `actual/`, `expected/`, plus `history/` snapshots per step). Reports are diffable text; see the README.
 
 ## Build and deploy
 
-- **Web:** GitHub Pages workflow (manual-only until the repo is public). Service worker cache name in `app/sw.js` must be bumped when app files change.
-- **Extension:** CI builds the zip as an artifact on every push; load unpacked from `dist/extension`.
+- **Web:** the repo is public; run the **Deploy web app to GitHub Pages** workflow (manual) to publish `app/` to https://ekrash3.github.io/cheepify/. Bump `VERSION` in `app/sw.js` when app files change.
+- **Extension:** CI builds the zip as an artifact on every push; load unpacked from `dist/extension`. Chrome Web Store steps: `docs/chrome-web-store.md`.
 - **iPhone:** `npm run ios`, then Run in Xcode with the free Personal Team (7-day installs, wireless install works).

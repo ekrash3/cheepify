@@ -2,7 +2,7 @@
 
 **Free read-aloud for PDFs, Word files, EPUBs, articles and pasted text.** Press play and Cheepify reads to you in a natural voice, highlighting each sentence, keeping your place and your notes. No account, no subscription, no tracking: everything stays on your device.
 
-**Open Cheepify: https://ekrash3.github.io/cheepify/** *(link goes live when the site is published)*
+**Open Cheepify: https://ekrash3.github.io/cheepify/**
 
 <p>
   <img src="docs/screenshots/iphone-reader.png" alt="Cheepify on an iPhone, reading with the current sentence highlighted" width="260">

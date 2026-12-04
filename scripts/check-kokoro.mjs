@@ -15,6 +15,9 @@ const IPHONE_17 = { ...devices['iPhone 16'], viewport: { width: 402, height: 874
 const ENGINES = { chromium: { type: chromium, ctx: { viewport: { width: 1280, height: 900 } } }, webkit: { type: webkit, ctx: IPHONE_17 } };
 const only = process.argv[2];
 const { server, url } = await serve();
+// CHEEPIFY_URL=https://ekrash3.github.io/cheepify/ checks the hosted app instead of a local copy.
+const APP = process.env.CHEEPIFY_URL || url + '/app/index.html';
+const BASE = process.env.CHEEPIFY_URL ? new URL('.', process.env.CHEEPIFY_URL).href.replace(/\/$/, '') : url + '/app';
 const results = {};
 let failed = 0;
 
@@ -27,7 +30,7 @@ for (const [label, E] of Object.entries(ENGINES)) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const check = async (name, f) => { try { await f(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '\n     ', String(e.message).split('\n').slice(0, 5).join('\n      ')); } };
-  await page.goto(url + '/app/index.html');
+  await page.goto(APP);
   await page.evaluate(() => { localStorage.clear(); indexedDB.deleteDatabase('cheepify'); });
   await page.reload(); await page.waitForSelector('#lib');
   await page.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => console.log('     (not cross-origin isolated)'));
@@ -53,13 +56,13 @@ for (const [label, E] of Object.entries(ENGINES)) {
 
   await check('real-time factor', async () => {
     const r = await page.evaluate(async base => {
-      const k = await import(base + '/app/js/speech.js');
+      const k = await import(base + '/js/speech.js');
       const text = 'Strategy is about combining activities so that they fit and reinforce each other, which locks out imitators and creates a chain that is as strong as its strongest link.';
       await k.kokoroGenerate('Warm up.', 'af_heart', 1);
       const runs = [];
       for (let i = 0; i < 3; i++) { const t = performance.now(); const d = await k.kokoroGenerate(text, 'af_heart', 1); runs.push((performance.now() - t) / 1000 / (d.audio.length / d.sr)); }
       return { rtf: runs.reduce((a, b) => a + b) / runs.length, runs, threads: navigator.hardwareConcurrency };
-    }, url);
+    }, BASE);
     results[label] = r;
     console.log(`      RTF ${r.rtf.toFixed(2)} (runs ${r.runs.map(x => x.toFixed(2)).join(', ')}; ${r.threads} cores)`);
   });
@@ -111,7 +114,7 @@ for (const [label, E] of Object.entries(ENGINES)) {
   await check('on mobile data, asks before downloading; "Use a device voice" switches', async () => {
     const p2 = await ctx.newPage();
     await p2.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true, type: 'cellular', effectiveType: '4g' } }));
-    await p2.goto(url + '/app/index.html');
+    await p2.goto(APP);
     await p2.evaluate(() => { const p = JSON.parse(localStorage.getItem('cheepify.prefs') || '{}'); delete p.kokoroOk; p.voice = 'k:af_heart'; localStorage.setItem('cheepify.prefs', JSON.stringify(p)); });
     await p2.reload(); await p2.waitForSelector('#lib');
     await p2.fill('#paste', 'A second reading for the data saver check. It has two sentences.');

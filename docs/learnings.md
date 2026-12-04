@@ -70,6 +70,21 @@ Newest context first within each section. Dates are when the thing was learned o
 - **"Hiss" on the phone: check level before filtering.** A 9 kHz low-pass made Kokoro sound worse (the maintainer preferred the unfiltered clip; reverted). The phone's own cached Kokoro audio (pulled off the device with `devicectl device copy from`, `Library/Caches/cheepify-audio/<reading>/*.pcm`, 16-bit 24 kHz mono) matches a Mac render of the same model, but peaks at only 0.35 to 0.45, about 8 dB below the normalized clip he preferred. `Loudness` in `CheepifyKokoro.swift` adds a fixed +7 dB with a soft limiter. Cache key prefix "v3" so older audio is regenerated.
 - **Render Kokoro on the Mac to compare:** `uv venv -p 3.12` then `uv pip install sherpa-onnx==1.13.8 numpy scipy soundfile` (no wheels for newer Pythons), and point `OfflineTtsKokoroModelConfig` at `ios/App/App/kokoro/`.
 
+## Web release (2026-12-04, 1.0.0)
+
+- **Kokoro on the web needs cross-origin isolation to keep up.** Single-threaded WASM measured RTF 1.18 (Chromium) and 1.38 (WebKit) on an M-series Mac, slower than real time; isolated (SharedArrayBuffer, several threads) 0.6 and 0.85. GitHub Pages can't send COOP/COEP, so `sw.js` adds them to the app's own responses. The model (Hugging Face) and kokoro-js (jsDelivr) are CORS requests, which `require-corp` allows.
+- **Safari won't let an isolated worker import a cross-origin module** ("Worker load was blocked by Cross-Origin-Embedder-Policy") even when the page itself can, and even though jsDelivr sends CORS and CORP headers. Relaying the jsDelivr request through the service worker (fetch with CORS, add CORP) fixes it.
+- **The isolation reload can kill a first import.** The page reloads once when the service worker takes over; tests (and fast users) that import straight away lost the import. Reload only in the first four seconds and before any pointer, key, change, drag, drop or paste; tests wait for `crossOriginIsolated`.
+- **iPhone Safari only plays an `<audio>` element from a user gesture.** Locked listening prepares for minutes before playing, so the Prepare tap first plays a tenth of a second of silence on the same element; later `play()` calls then work without another tap.
+- **Speed without re-rendering:** prepared audio is rendered at 1x and played with `playbackRate` and `preservesPitch` (up to 3x).
+- **Batching splits at the pause:** several short sentences per Kokoro call come back as one buffer; cut it at the quietest 20 ms within 350 ms of the character-share estimate, which lands in the gap between sentences.
+- **Loudness, not a fixed boost:** Kokoro's raw voiced level is about -22 dBFS; normalizing each sentence's voiced RMS to -16 dBFS (max +12 dB, soft limiter at 0.8, 6 ms fades) matches the +7 dB the maintainer liked and keeps sentences even.
+- **WebKit skips buttons on Tab** (Safari's default). A focus trap has to move focus itself on every Tab, not only at the ends.
+- **Playwright can't construct Touch objects in WebKit** (`Illegal constructor`). Plain `Event`s with `touches` defined on them drive the app's touch handlers.
+- **Include-before-heading shifted chapters wrongly.** Text put back in front of a chapter heading must leave the chapter starting at its heading: shift outline and chapter positions with `>= at`, not `> at`.
+- **The rebuild that swallowed taps:** re-rendering the whole library list on every background sync replaced the button under a finger mid-tap. Render only when the HTML would change.
+- **Going public:** `git filter-repo --mailmap --replace-text --replace-message` rewrote the author email, personal details and session links in every commit; the Apple team ID moved to a gitignored `ios/App/Signing.local.xcconfig` behind a committed `Signing.xcconfig`, with a unit test guarding the project file. Issues and comments are public too: scrub them, and delete old Actions runs (they show old commits).
+
 ## Process notes
 
 - **The maintainer works across this chat (planning) and Claude Code on his Mac (building).** Plans go in `docs/*.md` and issues; Claude Code builds from them and reports a phone test list.

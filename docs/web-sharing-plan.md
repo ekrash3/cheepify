@@ -1,5 +1,7 @@
 # Sharing Cheepify: public web app + locked listening (plan)
 
+> **Status (2026-12-04): built.** `ios-app` is merged into `main`, the repo is public, and the web app is live at https://ekrash3.github.io/cheepify/. Locked listening is `app/js/locked.js` (see architecture.md). Differences from this plan: audio renders at 1x and speed uses `playbackRate` with pitch kept; prepared audio caps at 500 MB; the default length is the rest of the chapter when it prepares in five minutes or less; the service worker makes the app cross-origin isolated so Kokoro runs about twice as fast.
+
 Build brief for Claude Code. **Start after** the current iPhone round has been tested on the maintainer's phone and `ios-app` is merged into `main`.
 
 ## Decision (from the maintainer)
