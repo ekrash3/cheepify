@@ -28,6 +28,8 @@ npm run check        # headless page checks (installed Chrome, synthetic fixture
 npm run corpus       # The maintainer's real readings, outside git: ../local/cheepify-corpus (see README)
 ```
 
+Signing: your Apple Developer team ID goes in `ios/App/Signing.local.xcconfig` (gitignored; see `ios/App/Signing.xcconfig`), never in Xcode's Signing tab, which writes it into the project file (`npm test` checks). Commits use the GitHub no-reply address (`git config user.email ekrash3@users.noreply.github.com` in this repo); the repo is public, so keep personal details out of files and commit messages.
+
 Device build from the command line: `xcodebuild -project ios/App/App.xcodeproj -scheme App -destination 'generic/platform=iOS' -allowProvisioningUpdates build` (default DerivedData; a /tmp DerivedData breaks SwiftPM).
 
 Install on the maintainer's iPhone: open Xcode, pick the phone as the run destination, press Run (wireless works). Free Personal Team, so each install lasts 7 days; the maintainer re-runs weekly. Bundle ids: `com.ekrash.cheepify` and `com.ekrash.cheepify.share`; App Group `group.com.ekrash.cheepify`.

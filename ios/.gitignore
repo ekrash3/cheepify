@@ -14,3 +14,6 @@ App/App/config.xml
 
 # Kokoro model bundled into the iPhone app (scripts/fetch-kokoro-model.sh)
 App/App/kokoro/
+
+# Your Apple Developer team ID (see ios/App/Signing.xcconfig)
+App/Signing.local.xcconfig

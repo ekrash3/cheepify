@@ -1,0 +1,8 @@
+// Code signing for the iPhone app. Your Apple Developer team ID stays out of git:
+// put this line in ios/App/Signing.local.xcconfig (gitignored), with your own team ID
+// (Xcode: Settings, Accounts, your team; or developer.apple.com, Membership):
+//
+//   DEVELOPMENT_TEAM = ABCDE12345
+//
+// Don't pick the team in Xcode's Signing & Capabilities tab: that writes it into the project file.
+#include? "Signing.local.xcconfig"
