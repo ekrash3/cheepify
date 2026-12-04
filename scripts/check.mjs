@@ -296,6 +296,63 @@ await check('library folder (Chromium): saves readings, imports a dropped file, 
   }, null, 10000);
 }, IS.chromium);
 
+// A library the iPhone app wrote (in the simulator) opens on the desktop as is, and the web
+// leaves the iPhone's files byte for byte.
+await check('library folder (Chromium): opens a library the iPhone wrote, same format', async () => {
+  const fsp = await import('node:fs/promises');
+  const base = path.join(FIX, 'library-from-iphone');
+  const files = [];
+  const walk = async d => { for (const e of await fsp.readdir(path.join(base, d), { withFileTypes: true })) { const p = d ? d + '/' + e.name : e.name; if (e.isDirectory()) await walk(p); else files.push([p, await fsp.readFile(path.join(base, p), 'utf8')]); } };
+  await walk('');
+  const c2 = await b.newContext(E.ctx), p2 = await c2.newPage();
+  await p2.goto(url + '/app/index.html'); await p2.waitForSelector('#lib');
+  await p2.evaluate(async files => {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('FromPhone', { create: true });
+    for (const [p, text] of files) {
+      const parts = p.split('/'); let d = root;
+      for (const x of parts.slice(0, -1)) d = await d.getDirectoryHandle(x, { create: true });
+      const w = await (await d.getFileHandle(parts.at(-1), { create: true })).createWritable(); await w.write(text); await w.close();
+    }
+    const db = await new Promise(ok => { const r = indexedDB.open('cheepify', 1); r.onsuccess = () => ok(r.result); });
+    await new Promise(ok => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put({ k: 'libHandle', v: { handle: root, base: '' } }); t.oncomplete = ok; });
+    db.close();
+  }, files);
+  await p2.reload();
+  await p2.waitForFunction(() => /Synced/.test(document.getElementById('libnote').textContent), null, { timeout: 20000 });
+  const rows = await p2.evaluate(async () => {
+    const db = await new Promise(ok => { const r = indexedDB.open('cheepify', 1); r.onsuccess = () => ok(r.result); });
+    const all = await new Promise(ok => { const q = db.transaction('readings').objectStore('readings').getAll(); q.onsuccess = () => ok(q.result); });
+    db.close(); return all.map(r => [r.title, r.folder, r.pos]).sort();
+  });
+  assert.deepEqual(rows, [['Dropped Ops', 'Operations', 0], ['Test', 'Operations', 1], ['two-column', 'Strategy', 0]]);
+  assert.deepEqual(await p2.$$eval('#lib li.fold', l => l.map(x => x.dataset.fold)), ['Strategy', 'Operations']);
+  const after = await p2.evaluate(async names => {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('FromPhone');
+    const out = {};
+    for (const p of names) { const parts = p.split('/'); let d = root; for (const x of parts.slice(0, -1)) d = await d.getDirectoryHandle(x); out[p] = await (await (await d.getFileHandle(parts.at(-1))).getFile()).text(); }
+    return out;
+  }, files.filter(([p]) => /reading\.json|state\.json|notes\.json$/.test(p)).map(([p]) => p));
+  for (const [p, text] of files) if (p in after) assert.equal(after[p], text, p + ' changed');
+  await c2.close();
+}, IS.chromium);
+
+// Safari and Firefox keep the library in the browser: backup and restore moves it.
+await check('backup and restore', async () => {
+  if (!(await page.$eval('#reader', r => r.hidden))) await click('#back');
+  const n = await page.evaluate(async () => {
+    const db = await new Promise(ok => { const r = indexedDB.open('cheepify', 1); r.onsuccess = () => ok(r.result); });
+    const c = await new Promise(ok => { const q = db.transaction('readings').objectStore('readings').count(); q.onsuccess = () => ok(q.result); });
+    db.close(); return c;
+  });
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.$eval('#export', e => e.click())]);
+  const c2 = await b.newContext(E.ctx), p2 = await c2.newPage();
+  await p2.goto(url + '/app/index.html'); await p2.waitForSelector('#lib');
+  await p2.setInputFiles('#importf', await dl.path());
+  await p2.waitForFunction(n => /Restored (\d+)/.test(document.getElementById('status').textContent) && +document.getElementById('status').textContent.match(/\d+/)[0] === n, n);
+  await p2.waitForSelector('#lib li.fold, #lib li.r');
+  await c2.close();
+});
+
 await check('folders: list, hold-drag to move and reorder, rename, complete', async () => {
   const tap = sel => page.waitForSelector(sel, { timeout: 5000, state: 'attached' }).then(() => page.$eval(sel, e => e.click()));
   if (!(await page.$eval('#reader', r => r.hidden))) await click('#back');
