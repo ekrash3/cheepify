@@ -280,6 +280,8 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
     const out = { added: 0, removed: 0, updated: 0, imported: 0, written: 0 };
     const lib = await libInfo();
     await migrate();
+    // Finish moves the app asked for first, so a rename isn't undone by where things still sit.
+    for (const id of [...pending.keys()]) { clearTimeout(pending.get(id)); await writeStateNow(id); }
     const { found, folders, drops } = await survey();
     if (await syncFolders(folders)) out.updated++;
     // App folder names by their directory name.
@@ -301,7 +303,12 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
         m = { ...known, dir: f.path, lib: lib.id };
       }
       seen.add(m.id);
-      if (m.folder !== nameOf(f.folder)) { await store.patchReading(m.id, { folder: nameOf(f.folder) }); m = { ...m, folder: nameOf(f.folder) }; out.updated++; }
+      if (m.folder !== nameOf(f.folder)) {
+        // Moved here on another device or in Finder, unless this device moved it since.
+        const st = parse(await fs.read(`${m.dir}/state.json`)) || {};
+        if ((m.st || 0) > (st.st || 0)) m = await place(m);
+        else { await store.patchReading(m.id, { folder: nameOf(f.folder) }); m = { ...m, folder: nameOf(f.folder) }; out.updated++; }
+      }
       if (await syncState(m)) out.updated++;
       if (await syncNotes(m)) out.updated++;
     }

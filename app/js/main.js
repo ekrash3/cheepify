@@ -42,12 +42,16 @@ function renderFolders() {
   const list = [['all', 'All'], ...folders.map(f => [f, f]), ...(lib.some(d => !d.folder) && folders.length ? [['', 'Unfiled']] : [])];
   $('chips').innerHTML = list.map(([v, l]) => `<button class="chip" data-f="${esc(v)}" aria-pressed="${prefs.folder === v}">${esc(l)}<span class="c">${count(v)}</span></button>`).join('') + '<button class="chip" data-new="1">+ New folder</button>';
   const sel = prefs.folder !== 'all' && prefs.folder !== '';
-  $('fbar').innerHTML = fmode
+  // While a folder name is being typed, leave the box alone: the library refreshes on every sync
+  // and position save, and redrawing it would wipe the text and bounce the keyboard.
+  const editing = fmode && $('fname') && $('fbar').dataset.mode === fmode;
+  $('fbar').dataset.mode = fmode;
+  if (!editing) $('fbar').innerHTML = fmode
     ? `<input id="fname" type="text" placeholder="Folder name" value="${fmode === 'rename' ? esc(prefs.folder) : ''}" maxlength="60"><button class="pill" id="fok">${fmode === 'rename' ? 'Rename' : 'Create'}</button><button class="ghost" id="fcancel">Cancel</button>`
     : sel ? `<button class="ghost" id="fren">Rename folder</button><button class="ghost" id="fdel">${pendingDel === 'folder' ? 'Tap again to delete (readings stay)' : 'Delete folder'}</button>` : '';
   $('addto').innerHTML = '<option value="">No folder</option>' + folders.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('');
   $('addto').value = sel ? prefs.folder : '';
-  if (fmode) setTimeout(() => $('fname')?.focus(), 0);
+  if (fmode && !editing) setTimeout(() => { const i = $('fname'); if (i) { i.focus(); i.select(); } }, 0);
 }
 function renderLib() {
   renderFolders();
@@ -79,7 +83,7 @@ $('fbar').addEventListener('click', async e => {
   else if (id === 'fdel') {
     if (pendingDel !== 'folder') { pendingDel = 'folder'; renderFolders(); return; }
     const f = prefs.folder; pendingDel = null;
-    for (const d of lib.filter(d => d.folder === f)) await store.patchReading(d.id, { folder: '' }, true);
+    for (const d of (await store.listReadings()).filter(d => d.folder === f)) await store.patchReading(d.id, { folder: '' }, true);
     prefs.folder = 'all'; savePrefs();
     folders = folders.filter(x => x !== f);
     await store.setFolders(folders);
@@ -89,19 +93,29 @@ $('fbar').addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'fname') submitFolder();
   if (e.key === 'Escape') { fmode = ''; renderFolders(); }
 });
+let folderBusy = false;
 async function submitFolder() {
-  const name = ($('fname').value || '').trim().slice(0, 60);
+  if (folderBusy) return;
+  // Slashes and the like can't be in a folder name on disk (the library folder mirrors these).
+  const name = ($('fname').value || '').replace(/[\/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
   if (!name) return;
-  if (fmode === 'rename') {
-    const old = prefs.folder;
-    if (name !== old && !folders.includes(name)) {
-      for (const d of lib.filter(d => d.folder === old)) await store.patchReading(d.id, { folder: name }, true);
-      prefs.folder = name;
-      folders = folders.map(f => f === old ? name : f);
-      await store.setFolders(folders);
-    }
-  } else if (!folders.includes(name)) { prefs.folder = name; folders = [...folders, name]; await store.setFolders(folders); }
-  fmode = ''; savePrefs(); renderLib();
+  const old = fmode === 'rename' ? prefs.folder : null;
+  if (name !== old && folders.some(f => f.toLowerCase() === name.toLowerCase())) { setStatus(`There's already a folder called ${name}.`, true); return; }
+  folderBusy = true;
+  try {
+    if (old != null) {
+      if (name !== old) {
+        // Fresh list: `lib` can be a moment behind a sync.
+        for (const d of (await store.listReadings()).filter(d => d.folder === old)) await store.patchReading(d.id, { folder: name }, true);
+        folders = folders.map(f => f === old ? name : f);
+        prefs.folder = name;
+        await store.setFolders(folders);
+      }
+    } else { folders = [...folders, name]; prefs.folder = name; await store.setFolders(folders); }
+    setStatus('');
+  } catch (e) { setStatus('Could not save the folder: ' + (e.message || e), true); }
+  folderBusy = false;
+  fmode = ''; savePrefs(); await refresh();
 }
 $('lib').addEventListener('click', async e => {
   const o = e.target.closest('[data-id]'), x = e.target.closest('[data-del]');

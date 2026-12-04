@@ -215,3 +215,32 @@ test('format 1 libraries (everything in Readings/) move into folders', async () 
   assert.equal(S.readings.get('r1').folder, 'Strategy');
   assert.equal(S.readings.get('r1').pos, 1);
 });
+
+test('renaming a folder in the app survives a sync that runs before the moves are written', async () => {
+  const { fs, A, a } = devices();
+  await A.setFolders(['Strategy'], 5);
+  await A.addReading(meta('r1', { folder: 'Strategy' }), paras, []);
+  await A.addReading(meta('r2', { title: 'Netflix', folder: 'Strategy' }), paras, []);
+  await a.scan();
+  // What the app does: patch each reading (debounced state writes), then save the list.
+  for (const id of ['r1', 'r2']) { await A.patchReading(id, { folder: 'Business Strategy', st: 9e12 }); a.mirror.state(id); }
+  await a.scan();                                   // a sync sneaks in first
+  await A.setFolders(['Business Strategy'], 9e12);
+  await a.mirror.folders();
+  await a.scan();
+  assert.deepEqual([...A.readings.values()].map(r => r.folder), ['Business Strategy', 'Business Strategy']);
+  assert.deepEqual(await A.getFolders(), ['Business Strategy']);
+  const keys = [...fs.files.keys()];
+  assert.ok(keys.includes('Business Strategy/What Is Strategy/reading.json') && keys.includes('Business Strategy/Netflix/reading.json'), keys.join(' '));
+  assert.ok(!keys.some(k => k.startsWith('Strategy/')), keys.join(' '));
+});
+
+test('a reading moved in the app wins over its old location even without the debounce', async () => {
+  const { fs, A, a } = devices();
+  await A.addReading(meta('r1', { folder: 'Ops' }), paras, []);
+  await a.scan();
+  await A.patchReading('r1', { folder: '', st: 9e12 });   // no mirror call at all
+  await a.scan();
+  assert.equal(A.readings.get('r1').folder, '');
+  assert.ok(fs.files.has('What Is Strategy/reading.json'));
+});

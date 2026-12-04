@@ -164,6 +164,47 @@ await check('library folder: saves readings, imports a dropped file, follows ano
   }, { timeout: 10000 });
 });
 
+await check('folders: create, rename while syncing, and the library folder follows', async () => {
+  const tap = sel => page.waitForSelector(sel, { timeout: 5000 }).then(() => page.$eval(sel, e => e.click())).catch(async e => { throw new Error(sel + ': ' + e.message + ' fbar=' + await page.$eval('#fbar', f => f.outerHTML) + ' chips=' + await page.$eval('#chips', f => f.textContent)); });
+  const chip = t => page.$$eval('#chips .chip', (c, t) => c.some(x => x.textContent.startsWith(t)), t);
+  await tap('#chips [data-new]');
+  await page.waitForSelector('#fname', { timeout: 5000 }).catch(async e => { throw new Error('fname: fbar=' + await page.$eval('#fbar', f => f.outerHTML) + ' reader hidden=' + await page.$eval('#reader', r => r.hidden)); });
+  await page.type('#fname', 'Course A');
+  await tap('#fok');
+  await page.waitForFunction(() => [...document.querySelectorAll('#chips .chip')].some(x => x.textContent.startsWith('Course A')));
+  // Course A is selected and empty; show everything and move the dropped reading in.
+  await tap('#chips [data-f="all"]');
+  const id = await page.$eval('#lib [data-id]', b => b.dataset.id);
+  await page.evaluate(id => { const s = document.querySelector(`[data-mv="${id}"]`); s.value = 'Course A'; s.dispatchEvent(new Event('change', { bubbles: true })); }, id);
+  await tap('#chips [data-f="Course A"]');
+  await tap('#fren');
+  await page.waitForSelector('#fname', { timeout: 5000 }).catch(async e => { throw new Error('fname: fbar=' + await page.$eval('#fbar', f => f.outerHTML) + ' reader hidden=' + await page.$eval('#reader', r => r.hidden)); });
+  await page.$eval('#fname', i => { i.value = ''; });
+  await page.type('#fname', 'Course');
+  // A sync or another tab changes the library mid-typing: the box must keep its text.
+  await page.evaluate(() => new BroadcastChannel('cheepify').postMessage('changed'));
+  await tap('#libsync');
+  await new Promise(r => setTimeout(r, 400));
+  await page.type('#fname', ' B');
+  assert.equal(await page.$eval('#fname', i => i.value), 'Course B', 'typing was wiped');
+  await tap('#fok');
+  await page.waitForFunction(() => [...document.querySelectorAll('#chips .chip')].some(x => x.textContent.startsWith('Course B')));
+  assert.ok(!(await chip('Course A')), 'old folder still listed');
+  // After a sync, the reading sits in Course B on disk and the old directory is gone.
+  await page.$eval('#libnote', e => { e.textContent = ''; });
+  await tap('#libsync');
+  await page.waitForFunction(() => /Synced/.test(document.getElementById('libnote').textContent));
+  const dirs = await page.evaluate(async () => {
+    const lib = await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify');
+    const out = [];
+    for await (const [n, h] of lib.entries()) if (h.kind === 'directory') { out.push(n); for await (const [m] of h.entries()) out.push(n + '/' + m); }
+    return out.sort();
+  });
+  assert.ok(dirs.some(d => d.startsWith('Course B/')), JSON.stringify(dirs));
+  assert.ok(!dirs.some(d => d.startsWith('Course A')), JSON.stringify(dirs));
+  assert.ok(await chip('Course B') && !(await chip('Course A')), 'rename undone by the sync');
+});
+
 await check('no page errors', async () => { assert.deepEqual(errors, []); });
 
 await b.close();
