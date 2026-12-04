@@ -155,7 +155,8 @@ article span.press{background:light-dark(#fff3a8,#5a4d00)}
 .bar.big i{transition:width .3s}
 
 /* Skipped text: dimmed, not read aloud; tap to include. */
-article .sk{color:var(--mute);opacity:.75;cursor:pointer}
+/* Dimmed, but still readable (4.5:1): the muted text colour, without extra transparency. */
+article .sk{color:var(--mute);cursor:pointer}
 article span.sk{font-size:.8em}
 article p.sk{font:13px/1.45 system-ui,sans-serif;border-left:3px solid var(--line);padding:2px 0 2px 10px;margin:.6em 0;white-space:pre-line}
 article p.sk::before{content:attr(data-label);display:block;font-weight:600;text-transform:uppercase;letter-spacing:.04em;font-size:11px}
@@ -183,7 +184,7 @@ article.noskip .sk{display:none}
 .libhead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .libhead #gonb{margin-left:auto}
 .nbtop{display:flex;align-items:center;gap:12px;margin:8px 0}
-.nbtop h2{margin:0}
+.nbtop h1{margin:0;font:600 26px/1.2 Literata,Georgia,serif}
 .nbtools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0 4px}
 .nbtools input{flex:1 1 200px;min-height:44px;font-size:16px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg)}
 .nbtools select{min-height:44px;font-size:15px;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:0 10px;max-width:180px}
@@ -227,3 +228,6 @@ article.noskip .sk{display:none}
 .prose{padding-bottom:64px;line-height:1.6}
 .prose h2{margin:28px 0 8px}
 .prose li{margin:6px 0}
+
+/* Reduced motion turns animations off everywhere. */
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition-duration:0s!important;scroll-behavior:auto!important}}

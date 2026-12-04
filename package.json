@@ -14,10 +14,12 @@
     "test": "node --test tests/*.test.mjs",
     "check": "node scripts/check.mjs",
     "check:kokoro": "node scripts/check-kokoro.mjs",
+    "a11y": "node scripts/a11y.mjs",
     "corpus": "node scripts/corpus.mjs"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.0.0",
+    "axe-core": "^4.14.1",
     "playwright": "^1.65.2",
     "puppeteer-core": "^24.43.1"
   },

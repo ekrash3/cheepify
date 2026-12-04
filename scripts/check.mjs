@@ -537,6 +537,18 @@ await check('first run, install tip, import errors, offline', async () => {
   await c3.close();
 });
 
+await check('keyboard: sheets take focus, keep Tab inside, give it back', async () => {
+  if (await page.$eval('#reader', r => r.hidden)) { if (await page.$('#mini:not([hidden])')) await click('#mopen'); else return; }
+  await page.focus('#sleepbtn');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#sleepsheet:not([hidden])');
+  await waitFor(() => document.getElementById('sleepsheet').contains(document.activeElement));
+  for (let k = 0; k < 15; k++) await page.keyboard.press('Tab');
+  assert.ok(await page.evaluate(() => document.getElementById('sleepsheet').contains(document.activeElement)), 'Tab left the sheet');
+  await page.keyboard.press('Escape');
+  await waitFor(() => document.activeElement && document.activeElement.id === 'sleepbtn');
+}, !IS.touch);
+
 await check('no page errors', async () => { assert.deepEqual(errors, []); });
 
   await b.close();

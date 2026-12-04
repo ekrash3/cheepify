@@ -1334,6 +1334,37 @@ $('nblist').addEventListener('keydown', e => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.target.closest('li').querySelector('[data-nbs]').click();
 });
 
+// ---------- dialogs: focus moves into an open sheet, stays there, and returns when it closes ----------
+{
+  const FOCUSABLE = 'button:not([hidden]),[href],input:not([type=hidden]),select,textarea,[tabindex]:not([tabindex="-1"])';
+  const back = new Map();
+  const visible = el => !el.hidden && el.offsetParent !== null;
+  new MutationObserver(muts => {
+    for (const m of muts) {
+      const sh = m.target;
+      if (!sh.classList || !sh.classList.contains('sheet')) continue;   // only the sheets
+      if (!sh.hidden) {
+        back.set(sh, document.activeElement);
+        requestAnimationFrame(() => { if (!sh.contains(document.activeElement)) { const f = [...sh.querySelectorAll(FOCUSABLE)].find(visible); f && f.focus(); } });
+      } else {
+        const el = back.get(sh); back.delete(sh);
+        if (el && document.contains(el) && visible(el)) el.focus({ preventScroll: true });
+      }
+    }
+  }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Tab') return;
+    const sh = [...document.querySelectorAll('.sheet')].find(x => !x.hidden);
+    if (!sh) return;
+    const f = [...sh.querySelectorAll(FOCUSABLE)].filter(visible);
+    if (!f.length) return;
+    // Move focus ourselves (Safari otherwise skips buttons on Tab and would leave the sheet).
+    e.preventDefault();
+    const i = f.indexOf(document.activeElement);
+    f[(i < 0 ? 0 : i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+  });
+}
+
 // ---------- inputs ----------
 function setFs(d) { prefs.fs = Math.max(15, Math.min(30, prefs.fs + d)); document.documentElement.style.setProperty('--fs', prefs.fs + 'px'); savePrefs(); }
 $('smaller').onclick = () => setFs(-2);
