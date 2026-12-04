@@ -373,3 +373,19 @@ export function likeSentences(flat, i) {
   const k = key(flat[i]);
   return flat.map((t, j) => key(t) === k ? j : -1).filter(j => j >= 0);
 }
+
+// Skipping by time in sentence-based playback: the sentence that starts closest to `seconds`
+// earlier (dir -1) or later (dir 1), estimated from word counts at 175 words a minute times
+// `rate`, and never less than one sentence. `cum[i]` is the word count before sentence i.
+export const WPM = 175;
+export function skipTarget(cum, cur, dir, seconds = 15, rate = 1) {
+  const n = cum.length - 1;   // sentences
+  if (n <= 0) return 0;
+  const want = seconds * WPM / 60 * rate;
+  let best = Math.max(0, Math.min(n - 1, cur + dir)), bestErr = Infinity;
+  for (let j = cur + dir; j >= 0 && j <= n - 1; j += dir) {
+    const err = Math.abs(Math.abs(cum[j] - cum[cur]) - want);
+    if (err < bestErr) { best = j; bestErr = err; } else if (Math.abs(cum[j] - cum[cur]) > want) break;
+  }
+  return best;
+}

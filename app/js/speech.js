@@ -21,6 +21,7 @@ export function createDeviceEngine(hooks) {
       const u = new SpeechSynthesisUtterance(S[i]);
       u.rate = rate;
       if (voice) { u.voice = voice; u.lang = voice.lang; }
+      u.onstart = () => { if (t === tok) hooks.onStart && hooks.onStart(i); };
       u.onend = () => {
         if (t !== tok) return;
         errs = 0;
@@ -127,11 +128,13 @@ function generate(text, voice, speed) {
 
 // A quick opening for the first sentence after play: up to the first comma or semicolon between
 // 25 and 95 characters, or the last space before 60. The rest is generated meanwhile.
+// The first sentence plays in two parts when it's long: a short head (about 3 seconds of audio,
+// under 2 seconds' work on a computer) starts the voice quickly, well inside the 3-second rule.
 export function headOf(t) {
-  if (t.length <= 90) return null;
-  const m = t.slice(25, 95).search(/[,;:]\s/);
-  let cut = m >= 0 ? 25 + m + 1 : t.lastIndexOf(' ', 60);
-  if (cut < 20) return null;
+  if (t.length <= 55) return null;
+  const m = t.slice(18, 50).search(/[,;:]\s/);
+  let cut = m >= 0 ? 18 + m + 1 : t.lastIndexOf(' ', 42);
+  if (cut < 15) return null;
   return [t.slice(0, cut).trim(), t.slice(cut).trim()];
 }
 
@@ -220,6 +223,7 @@ export function createKokoroEngine(hooks) {
           this_.start(S, i + 1);
         };
         src.start();
+        if (k === 0) hooks.onStart && hooks.onStart(i);
       };
       playPart(0);
     },

@@ -1,4 +1,4 @@
-import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure, inferOutline, outlineAt, includeSkips, excludeSentences, likeSentences, SKIP_LABEL } from './text.js';
+import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure, inferOutline, outlineAt, includeSkips, excludeSentences, likeSentences, SKIP_LABEL, skipTarget } from './text.js';
 import { readFile, readPage, loadScript } from './importers.js';
 import { SAMPLE_TITLE, SAMPLE_TEXT } from './sample.js';
 import { speakable, applyPronunciations } from './speak.js';
@@ -276,11 +276,40 @@ async function addReading(title, paras, source, url, opts = {}) {
   if (!prefs.welcomed) { prefs.welcomed = true; savePrefs(); $('welcome').hidden = true; }
   if (opts.original && library) library.mirror.original(meta.id, opts.original.name, opts.original.bytes);
   setStatus('');
-  if (opts.open !== false) openDoc(meta.id, r.paras, meta, { skips: r.skips });
+  if (opts.open !== false) { await openDoc(meta.id, r.paras, meta, { skips: r.skips }); if (opts.note) pnote(opts.note); }
   return meta.id;
 }
 
 // ---------- reader ----------
+function setOutline(o) { outline = o; struct = structure(o); }
+function showOutline() {
+  $('tocbtn').hidden = !outline.length;
+  $('ticks').innerHTML = S.length > 1 ? struct.chapters.filter(c => c > 0).map(c => `<i style="left:${(100 * c / (S.length - 1)).toFixed(2)}%"></i>`).join('') : '';
+}
+function laterOutline(id, paras, chapters) {
+  setTimeout(() => {
+    if (!doc || doc.id !== id) return;
+    let o = [];
+    try { o = inferOutline(paras, chapters); } catch { setStatus('Opened without chapters.'); }
+    if (!doc || doc.id !== id) return;
+    setOutline(o); doc.outline = o; showOutline(); shownChap = undefined; mark();
+    store.patchReading(id, { outline: o }, true).catch(() => {});
+    const l = lib.find(d => d.id === id); if (l) l.outline = o;
+    retitle(id, o);
+  }, 30);
+}
+// A reading still called "original" (added from a library folder before titles were fixed) takes
+// its first heading, else its first short line.
+function retitle(id, o) {
+  if (!doc || doc.id !== id || !GENERIC_NAME.test(doc.title || '')) return;
+  const first = (docParas[0] && docParas[0][0]) || '';
+  const t = (o[0] && o[0].title) || (first.length <= 100 ? first.replace(/[.:]$/, '') : '');
+  if (!t || GENERIC_NAME.test(t)) return;
+  doc.title = t; $('doctitle').textContent = t;
+  store.patchReading(id, { title: t, st: Date.now() }).catch(() => {});
+  const l = lib.find(d => d.id === id); if (l) l.title = t;
+  if (typeof renderLib === 'function') renderLib();
+}
 // `doc` is the loaded reading. It stays loaded (and can keep playing) on the library screen,
 // where the mini player shows it; `readerOn` says whether the reader screen is showing.
 // S: sentences as shown; SP: the same sentences as spoken (numbers, dates and abbreviations written out).
@@ -303,17 +332,17 @@ async function openDoc(id, paras, meta, opts = {}) {
   if (!S.length) { setStatus('That reading is empty.', true); return; }
   renderArt(paras);
   cum = []; let w = 0; for (const s of S) { cum.push(w); w += s.split(/\s+/).length; } cum.push(w);
-  // Chapters and sections. Readings saved before outlines get one from their text, saved once.
-  outline = meta.outline || inferOutline(paras, meta.chapters || []);
-  if (!meta.outline) { doc.outline = outline; store.patchReading(id, { outline }, true).catch(() => {}); const l = lib.find(d => d.id === id); if (l) l.outline = outline; }
-  struct = structure(outline);
+  // Chapters and sections. Readings saved before outlines get one from their text, worked out
+  // after the reading shows (never holding it up) and saved once.
+  setOutline(meta.outline || []);
+  if (!meta.outline) laterOutline(id, paras, meta.chapters || []);
+  else retitle(id, outline);
   paraEnd = new Set(); { let e = -1; for (const p of paras) { e += p.length; paraEnd.add(e); } }
   if (kok) kok.paraEnd = paraEnd;
   if (!opts.attach) clearSleep();
   $('doctitle').textContent = doc.title;
   $('seek').max = Math.max(0, S.length - 1);
-  $('tocbtn').hidden = !outline.length;
-  $('ticks').innerHTML = S.length > 1 ? struct.chapters.filter(c => c > 0).map(c => `<i style="left:${(100 * c / (S.length - 1)).toFixed(2)}%"></i>`).join('') : '';
+  showOutline();
   shownChap = undefined;
   if (opts.attach) {
     const st = opts.attach;
@@ -474,7 +503,9 @@ function flushPos() { clearTimeout(posT); if (doc) store.patchReading(doc.id, { 
 
 // ---------- engines ----------
 const hooks = {
+  onStart() { heard = true; clearTimeout(watchT); },
   onSentence(i) {
+    heard = true;
     cur = i; mark(true);
     if (nat) return true; // the native player enforces the sleep timer itself
     if (isKokoro()) {
@@ -493,8 +524,9 @@ const hooks = {
     }
     return true;
   },
-  onEnd() { cur = S.length - 1; playing = false; icon(); releaseLock(); mark(); flushPos(); clearSleep(); pnote('Finished.'); },
+  onEnd() { heard = true; cur = S.length - 1; playing = false; icon(); releaseLock(); mark(); flushPos(); clearSleep(); pnote('Finished.'); },
   onError(msg) {
+    logErr('voice: ' + msg);
     // A stalled natural voice: restart it once on a single thread, then offer a device voice.
     if (msg === 'stalled' && isKokoro()) return kokoroStalled();
     playing = false; icon(); releaseLock(); pnote(msg);
@@ -523,7 +555,22 @@ const dev = createDeviceEngine(hooks);
 const kok = kokoroSupported() && !NATIVE ? createKokoroEngine(hooks) : null;
 const natp = NATIVE ? await nativePlugins().catch(e => { console.error(e); return null; }) : null;
 const nat = natp ? createNativeEngine(natp.speech, hooks) : null;
-const isKokoro = () => prefs.voice.startsWith('k:') && !!kok;
+// Phone and tablet browsers (not the iPhone app): the natural voice runs about four times slower
+// than speech there, so it only plays live where a benchmark on this device says it keeps up
+// (RTF below LIVE_RTF). Elsewhere it works through Locked listening (prepared ahead). Computers
+// play it live until a benchmark says otherwise.
+const MOBILE = !NATIVE && (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)));
+const LIVE_RTF = 0.8;
+let sessionDevice = false;   // a voice didn't start in time: a device voice reads for the rest of this session
+const kChosen = () => prefs.voice.startsWith('k:') && !!kok;
+const liveKokoro = () => prefs.kBench ? prefs.kBench.rtf < LIVE_RTF : !MOBILE;
+const isKokoro = () => kChosen() && liveKokoro() && !sessionDevice;
+const prepOnly = () => kChosen() && !liveKokoro() && !sessionDevice;
+// The last few problems, for "Copy debug info".
+const errLog = [];
+const logErr = m => { errLog.push(`${new Date().toISOString().slice(11, 19)} ${m}`); if (errLog.length > 12) errLog.shift(); };
+addEventListener('error', e => logErr('error: ' + (e.message || e.type)));
+addEventListener('unhandledrejection', e => logErr('rejection: ' + ((e.reason && e.reason.message) || e.reason)));
 const engine = () => nat || (isKokoro() ? kok : dev);
 const haltAll = () => { dev.stop(); kok && kok.stop(); nat && nat.stop(); };
 // Locked listening plays prepared audio faster with pitch kept (#3), so it goes up to 3x.
@@ -532,18 +579,25 @@ const effRate = () => Math.min(lk ? 3 : engine().maxRate, prefs.rate);
 let lock = null;
 async function grabLock() { if (nat) return; try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
 function releaseLock() { try { lock && lock.release(); lock = null; } catch {} }
-function icon() { $('ppath').setAttribute('d', playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5v14l11-7z'); $('pp').setAttribute('aria-label', playing ? 'Pause' : 'Play'); updateMini(); }
+function icon() { $('ppath').setAttribute('d', playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5v14l11-7z'); $('pp').setAttribute('aria-label', playing ? 'Pause' : 'Play'); updateMini(); liveMediaSession(); }
 function play() {
   if (!doc) return;
   if (lk && lkAudio.ended) exitLocked();   // past the prepared audio: carry on with the live voice
   if (lk) { lkAudio.play().catch(e => pnote("Couldn't play the prepared audio: " + e.message)); return; }
+  // The natural voice can't keep up live here: it prepares ahead (Locked listening) instead.
+  if (prepOnly()) {
+    openLockSheet();
+    pnote('The natural voice is too slow to play live on this device, so it prepares ahead and then plays, even with the phone locked. For instant playback, pick a device voice.');
+    return;
+  }
   if (!nat && !isKokoro() && !synth) { pnote('This browser has no built-in voices. Try Chrome, Safari or Edge.'); return; }
   playing = true; icon(); grabLock();
+  watchAudio();
   if (isKokoro()) kok.unlock();   // inside the tap: iPhones only start audio from a gesture
   // Web: the natural voice downloads on the first play, then playback starts.
   if (isKokoro() && kState !== 'ready') {
     ensureKokoro().then(ok => {
-      if (!playing) return;
+      if (!playing || (ok && !isKokoro())) return;   // gone, or a device voice took over meanwhile
       if (!ok) { useDeviceVoice(); }
       engine().setRate(effRate()); engine().start(SP, cur);
     }).catch(e => {
@@ -556,6 +610,43 @@ function play() {
   if (nat && nat.isKokoro && natKokoro && natKokoro.status === 'loading') pnote('Preparing the Kokoro voice… The first launch measures this phone, which takes a few seconds.');
   engine().setRate(effRate());
   engine().start(SP, cur);
+}
+// Never stuck: a voice that hasn't made a sound 3 seconds after play hands over to the best
+// device voice for the rest of the session (web only; the iPhone app has its own fallbacks).
+let heard = false, watchT = null, devRetried = false;
+function watchAudio() {
+  clearTimeout(watchT); heard = false; watchAudio.extra = false;
+  if (nat) return;
+  watchT = setTimeout(noAudio, 3000);
+}
+function noAudio() {
+  if (!playing || heard || lk || nat || !doc) return;
+  if (!$('ksheet').hidden) { watchT = setTimeout(noAudio, 3000); return; }   // waiting on "download on mobile data?"
+  // The one-time benchmark holds the voice for a moment: one more window, once.
+  if (benching && !watchAudio.extra) { watchAudio.extra = true; watchT = setTimeout(noAudio, 3000); return; }
+  const wasKok = isKokoro();
+  logErr(`no audio after 3 s (${wasKok ? 'natural voice, ' + kState : 'device voice ' + (prefs.voice || 'default')})`);
+  haltAll();
+  let why, v = bestDevice;
+  if (wasKok) {
+    sessionDevice = true;
+    why = kState === 'ready' ? "The natural voice hadn't started after 3 seconds" : prefs.kHave ? 'The natural voice is still loading' : 'The natural voice is still downloading';
+  } else if (!devRetried && synth) {
+    devRetried = true;
+    why = "That voice hadn't started after 3 seconds";
+    if (v && prefs.voice === 'd:' + vkey(v)) v = null;   // already the best one: try the browser's own
+    prefs.voice = v ? 'd:' + vkey(v) : 'd:'; savePrefs(); $('voice').value = prefs.voice;
+  } else {
+    playing = false; icon(); releaseLock();
+    pnote('No voice is making a sound. Check the volume and the silent switch, or try another browser.');
+    return;
+  }
+  dev.setVoice(v);
+  pnote(`${why}, so ${v ? voiceName(v) : "the browser's own voice"} is reading${wasKok ? ' for this session' + (kState === 'ready' || prefs.kHave ? '' : '. The download carries on for next time') : ''}.`);
+  $('pnalt').hidden = true;
+  showRate(); showKdebug();
+  watchAudio();
+  dev.setRate(effRate()); dev.start(SP, cur);
 }
 function pause() { if (lk) lkAudio.pause(); playing = false; icon(); releaseLock(); dev.pause(); kok && kok.pause(); nat && nat.pause(); flushPos(); }
 function stopAll() { if (lk) exitLocked(); playing = false; icon(); releaseLock(); haltAll(); if (doc) flushPos(); }
@@ -726,7 +817,7 @@ let lk = null, lkJob = null, lkNext = null;
 const LK_OPTS = [['chapter', 'The rest of this chapter'], ['15', 'The next 15 minutes'], ['30', 'The next 30 minutes'], ['60', 'The next 60 minutes']];
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 // Seconds of work per second of audio, measured as Kokoro runs here (a guess until then).
-const measuredRtf = () => prefs.kRtf || (IOS ? 1.3 : 0.8);
+const measuredRtf = () => prefs.kRtf || (prefs.kBench && prefs.kBench.rtf) || (MOBILE ? 4 : 0.8);
 if (kok && !NATIVE) $('lockbtn').hidden = false;
 lkAudio.preservesPitch = true; lkAudio.webkitPreservesPitch = true;
 const lkVoice = () => prefs.voice.startsWith('k:') ? prefs.voice.slice(2) : 'af_heart';
@@ -898,6 +989,35 @@ $('lkgo').onclick = async () => {
 $('pp').onclick = () => playing ? pause() : play();
 $('prev').onclick = () => jump(cur - 1);
 $('next').onclick = () => jump(cur + 1);
+// Back or forward 15 seconds: exactly, in prepared audio; otherwise the sentence that starts
+// about 15 seconds away at this speed (at least one sentence).
+function skip15(dir) {
+  if (!doc) return;
+  if (lk && !lkAudio.ended) {
+    const end = (lkAudio.duration || lk.duration) - 0.05;
+    lkAudio.currentTime = Math.max(0, Math.min(lkAudio.currentTime + 15 * dir, end));
+    const i = sentenceAt(lk.map, lkAudio.currentTime); if (i !== cur) { cur = i; mark(true); }
+    return;
+  }
+  jump(skipTarget(cum, cur, dir, 15, effRate()));
+}
+// The page leaves room for the player, however tall it is (two rows of buttons on a phone).
+if (globalThis.ResizeObserver) new ResizeObserver(() => document.documentElement.style.setProperty('--ph', $('player').offsetHeight + 'px')).observe($('player'));
+$('back15').onclick = $('mback').onclick = () => skip15(-1);
+$('fwd15').onclick = $('mfwd').onclick = () => skip15(1);
+// Lock screen and media keys for live playback on the web (Locked listening sets its own): previous
+// and next sentence as the track buttons, 15-second seeks where the platform shows them.
+function liveMediaSession() {
+  if (!doc || !('mediaSession' in navigator) || lk || nat) return;
+  try { navigator.mediaSession.metadata = new MediaMetadata({ title: doc.title, artist: 'Cheepify' }); } catch {}
+  const h = {
+    play: () => play(), pause: () => pause(),
+    previoustrack: () => jump(cur - 1), nexttrack: () => jump(cur + 1),
+    seekbackward: () => skip15(-1), seekforward: () => skip15(1),
+  };
+  for (const [a, f] of Object.entries(h)) try { navigator.mediaSession.setActionHandler(a, f); } catch {}
+  try { navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; } catch {}
+}
 $('seek').addEventListener('input', e => { cur = +e.target.value; mark(); });
 $('seek').addEventListener('change', e => jump(+e.target.value));
 
@@ -919,7 +1039,8 @@ $('rup').onclick = () => setRate(1);
 
 const NOVELTY = /eloquence|bells|bubbles|jester|whisper|zarvox|trinoids|organ|bahh|boing|albert|bad news|good news|wobble|cellos|superstar|junior|ralph|grandma|grandpa|rocko|shelley|reed|sandy|flo\b|eddy|fred/i;
 const vkey = v => v.id || v.name; // native voices have stable ids; web voices are keyed by name
-let allVoices = [];
+let allVoices = [], bestDevice = null;
+const voiceName = v => v.name.replace(/\s*\(.*?\)\s*/g, ' ').trim();
 const vscore = v => (v.quality === 'premium' ? 5 : v.quality === 'enhanced' ? 4 : 0) + (/premium/i.test(v.name) ? 5 : 0) + (/enhanced|natural|neural|online/i.test(v.name) ? 4 : 0) + (/google|microsoft/i.test(v.name) ? 1 : 0) + (v.localService === false ? 1 : 0);
 let natVoices = null, natKokoro = null;
 const KOKORO_DEFAULT = 'd:kokoro:af_heart';
@@ -945,7 +1066,7 @@ function buildVoices() {
   const opt = v => `<option value="d:${esc(vkey(v))}">${esc(v.name.replace(/\s*\(.*?\)\s*/g, ' ').trim())}${qual(v)} · ${esc(v.lang)}</option>`;
   let h = '';
   if (kv.length) h += '<optgroup label="Natural (Kokoro)">' + kv.map(v => `<option value="d:${esc(v.id)}">${esc(v.name)} · ${v.lang === 'en-GB' ? 'UK' : 'US'}</option>`).join('') + '</optgroup>';
-  if (kok) h += '<optgroup label="Natural (Kokoro, runs on this device)">' + KOKORO_VOICES.map(([id, n, a]) => `<option value="k:${id}">${n} · ${a}</option>`).join('') + '</optgroup>';
+  if (kok) h += `<optgroup label="${liveKokoro() ? 'Natural (Kokoro, runs on this device)' : 'Natural voice (prepares ahead)'}">` + KOKORO_VOICES.map(([id, n, a]) => `<option value="k:${id}">${n} · ${a}</option>`).join('') + '</optgroup>';
   if (best.length) h += '<optgroup label="Best on this device">' + sortV(best).map(opt).join('') + '</optgroup>';
   for (const [g, { v }] of [...groups.entries()].sort((a, b) => (b[1].base === lang) - (a[1].base === lang) || a[0].localeCompare(b[0])))
     h += `<optgroup label="${esc(g)}">` + sortV(v).map(opt).join('') + '</optgroup>';
@@ -956,14 +1077,18 @@ function buildVoices() {
   const fallback = best[0] ? 'd:' + vkey(sortV(best)[0]) : (vals.find(v => !v.startsWith('d:kokoro:')) || vals[0] || '');
   // In the iPhone app Kokoro (Heart) is the default voice, once, even if a device voice was saved before.
   if (nat && kv.length && !prefs.nativeKokoro) { prefs.nativeKokoro = true; prefs.voice = KOKORO_DEFAULT; savePrefs(); }
-  // On the web Kokoro (Heart) is the default voice too, once; a device voice chosen later sticks.
-  if (kok && !prefs.webKokoro) { prefs.webKokoro = true; if (!prefs.voice.startsWith('d:')) prefs.voice = 'k:af_heart'; savePrefs(); }
+  // On computers Kokoro (Heart) is the default voice too, once; a device voice chosen later sticks.
+  if (kok && !MOBILE && !prefs.webKokoro) { prefs.webKokoro = true; if (!prefs.voice.startsWith('d:')) prefs.voice = 'k:af_heart'; savePrefs(); }
+  // Phone and tablet browsers start on the best device voice (once), so the first play speaks.
+  if (MOBILE && !prefs.mobileDevice) { prefs.mobileDevice = true; if (!prefs.voice.startsWith('d:')) prefs.voice = 'd:'; savePrefs(); }
   const wantDevice = prefs.voice.startsWith('d:') && !prefs.voice.startsWith('d:kokoro:');
   // No device voice listed (yet)? '' is the browser's default voice.
   const devFallback = best[0] ? 'd:' + vkey(sortV(best)[0]) : (vals.find(v => v.startsWith('d:') && !v.startsWith('d:kokoro:')) || '');
-  if (!vals.includes(prefs.voice) && !(wantDevice && !devFallback)) prefs.voice = wantDevice ? devFallback : kok ? 'k:af_heart' : vals.includes(KOKORO_DEFAULT) ? KOKORO_DEFAULT : fallback;
+  if (!vals.includes(prefs.voice) && !(wantDevice && !devFallback)) prefs.voice = wantDevice ? devFallback : kok && !MOBILE ? 'k:af_heart' : vals.includes(KOKORO_DEFAULT) ? KOKORO_DEFAULT : MOBILE ? devFallback || fallback : fallback;
   $('voice').value = prefs.voice;
-  (nat || dev).setVoice(every.find(v => 'd:' + vkey(v) === prefs.voice) || null);
+  bestDevice = all.find(v => 'd:' + vkey(v) === devFallback) || null;
+  // A natural voice chosen but not playing live: the best device voice reads live meanwhile.
+  (nat || dev).setVoice(every.find(v => 'd:' + vkey(v) === prefs.voice) || (!nat && prefs.voice.startsWith('k:') ? bestDevice : null));
   if (nat && natKokoro && natKokoro.status === 'failed') {
     const v = every.find(x => 'd:' + vkey(x) === prefs.voice);
     pnote(`Kokoro couldn't start (${natKokoro.error || 'unknown error'}), so ${v ? v.name : 'a device voice'} is reading instead.`);
@@ -993,7 +1118,7 @@ function showKdebug() {
   if (!nat) {
     // Web: is the natural voice keeping up, and how is it running?
     const k = kokoroStats;
-    el.textContent = `Natural voice ${k.status}${k.status === 'ready' ? ` · ${k.threads} thread${k.threads === 1 ? '' : 's'} · ${k.isolated ? 'isolated' : 'not isolated'} · ${k.cores} cores` : ''}${k.calls ? ` · RTF ${k.rtf.toFixed(2)} (last ${k.lastRtf.toFixed(2)}): ${k.rtf < 1 ? 'keeping up' : 'slower than speech'}` : ''}`;
+    el.textContent = `Natural voice ${k.status}${k.status === 'ready' ? ` · ${k.threads} thread${k.threads === 1 ? '' : 's'} · ${k.isolated ? 'isolated' : 'not isolated'} · ${k.cores} cores` : ''}${k.calls ? ` · RTF ${k.rtf.toFixed(2)} (last ${k.lastRtf.toFixed(2)}): ${k.rtf < 1 ? 'keeping up' : 'slower than speech'}` : ''}${prefs.kBench ? ` · benchmark ${prefs.kBench.rtf.toFixed(2)} (${liveKokoro() ? 'plays live' : 'prepares ahead'})` : ''}${sessionDevice ? ' · device voice this session' : ''}`;
     return;
   }
   const k = natKokoro || {};
@@ -1002,13 +1127,40 @@ function showKdebug() {
   el.textContent = `Kokoro RTF ${kstats.rtf.toFixed(2)} (last ${kstats.lastRtf.toFixed(2)}) · ${kstats.threads} threads · ${Math.round(kstats.buffered)} s ahead · ${kstats.waiting ? 'waiting for audio' : keep}`;
 }
 if ($('kdebugrow')) $('kdebugrow').hidden = !(NATIVE || kok);
+// Everything a bug report needs, in one paste.
+async function debugInfo() {
+  let version = 'unknown';
+  try { version = IS_EXT ? 'extension ' + chrome.runtime.getManifest().version : ((await (await fetch('sw.js', { cache: 'no-store' })).text()).match(/VERSION = '([^']+)'/) || [])[1] || version; } catch {}
+  const k = kokoroStats, ua = navigator.userAgent;
+  const browser = /CriOS/.test(ua) ? 'Chrome (iOS)' : /FxiOS/.test(ua) ? 'Firefox (iOS)' : /EdgiOS|Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'other';
+  const eng = nat ? (nat.isKokoro ? 'native Kokoro' : 'native device voice') : lk ? 'locked listening (prepared audio)' : isKokoro() ? 'natural voice, live' : prepOnly() ? 'natural voice, prepares ahead' : 'device voice';
+  return [
+    `Cheepify ${version} · ${NATIVE ? 'iPhone app' : IS_EXT ? 'Chrome extension' : 'web'}${MOBILE ? ' · phone/tablet browser' : ''}`,
+    `Browser: ${browser} · ${ua}`,
+    `Device: ${navigator.hardwareConcurrency || '?'} cores${navigator.deviceMemory ? ` · ${navigator.deviceMemory} GB` : ''} · ${screen.width}x${screen.height} · isolated ${!!globalThis.crossOriginIsolated}`,
+    `Voice: ${prefs.voice || '(default)'} · engine ${eng} · speed ${effRate()}x${sessionDevice ? ' · device voice this session' : ''}`,
+    `Natural voice: ${kState} · ${k.status}${k.threads ? ` · ${k.threads} thread(s)` : ''} · RTF ${k.calls ? `${k.rtf.toFixed(2)} (last ${k.lastRtf.toFixed(2)}, ${k.calls} calls)` : 'n/a'} · benchmark ${prefs.kBench ? `${prefs.kBench.rtf} on ${new Date(prefs.kBench.at).toISOString().slice(0, 10)}` : 'not run'} · prep RTF ${prefs.kRtf ? prefs.kRtf.toFixed(2) : 'n/a'} · threads pref ${prefs.kThreads || 'auto'}`,
+    `Reading: ${doc ? `${S.length} sentences, at ${cur}, ${outline.length} chapters` : 'none open'}`,
+    `Last errors: ${errLog.length ? '\n  ' + errLog.join('\n  ') : 'none'}`,
+  ].join('\n');
+}
+$('copydebug').onclick = async () => {
+  const t = await debugInfo();
+  let ok = false;
+  try { await navigator.clipboard.writeText(t); ok = true; } catch {}
+  if (!ok) { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { ok = document.execCommand('copy'); } catch {} a.remove(); }
+  $('copydebugnote').textContent = ok ? 'Copied. Paste it into your message.' : "Couldn't copy here.";
+  window.__debugInfo = t;
+};
 if ($('kdebugck')) {
   $('kdebugck').checked = !!prefs.kdebug;
   $('kdebugck').onchange = () => { prefs.kdebug = $('kdebugck').checked; savePrefs(); showKdebug(); };
 }
 else if (synth) { synth.onvoiceschanged = buildVoices; setTimeout(buildVoices, 600); }
 $('voice').onchange = e => {
-  const was = playing; stopAll(); prefs.voice = e.target.value; savePrefs(); buildVoices();
+  const was = playing; stopAll(); prefs.voice = e.target.value; savePrefs();
+  sessionDevice = false; devRetried = false;   // a voice picked by hand gets a fresh chance
+  buildVoices();
   if (prefs.rate > engine().maxRate) pnote('Kokoro tops out at 2×. Pick a device voice to go faster.');
   if (was) play();
 };
@@ -1037,7 +1189,7 @@ function kokoroProgress() {
     // Files report one at a time, so measure against the whole model (about 92 MB) to keep it rising.
     const msg = `Downloading the natural voice (one time, about 90 MB)… ${Math.min(99, Math.round(100 * a / Math.max(b, 92e6)))}%`;
     $('kstatus').textContent = msg;
-    if ((playing || kLoading) && !/restarting/.test($('pnote').textContent)) pnote(msg);
+    if ((playing || kLoading) && !sessionDevice && !/restarting/.test($('pnote').textContent)) pnote(msg);
   };
 }
 async function ensureKokoro(fromButton, quiet) {
@@ -1045,20 +1197,50 @@ async function ensureKokoro(fromButton, quiet) {
   if (!kLoading) {
     if (!fromButton && metered() && !prefs.kokoroOk && !(await askKokoro())) return false;
     prefs.kokoroOk = true; savePrefs();
-    kState = 'loading'; $('pnalt').hidden = false;
+    kState = 'loading'; if (!quiet) $('pnalt').hidden = false;
     if (!quiet) pnote('Getting the natural voice ready…');
     kLoading = loadKokoro(kokoroProgress(), { threads: prefs.kThreads }).then(() => {
       kState = 'ready'; $('pnalt').hidden = true;
       $('kstatus').textContent = 'The natural voice is downloaded and works offline.'; $('kdl').hidden = true;
-      pnote(IDLE_NOTE);
-    }, e => { kState = 'none'; kLoading = null; $('pnalt').hidden = true; $('kstatus').textContent = 'The natural voice could not load: ' + e.message; throw e; });
+      prefs.kHave = true; savePrefs();
+      if ((!quiet || playing) && !sessionDevice) pnote(IDLE_NOTE);
+      setTimeout(benchKokoro, 1500);
+    }, e => { kState = 'none'; kLoading = null; $('pnalt').hidden = true; $('kstatus').textContent = 'The natural voice could not load: ' + e.message; logErr('natural voice load: ' + e.message); throw e; });
   }
   await kLoading;
   return true;
 }
+// The benchmark: how fast the natural voice runs here, measured once it's loaded and idle (and
+// again after 30 days). Below LIVE_RTF it plays live; above, it prepares ahead.
+const BENCH_TEXT = 'Checking how quickly the natural voice runs on this device.';
+let benching = false;
+async function benchKokoro() {
+  if (benching || kState !== 'ready' || (prefs.kBench && Date.now() - prefs.kBench.at < 30 * 864e5)) return;
+  // Not while it's busy speaking or preparing: that would measure the queue, not the device.
+  if ((playing && isKokoro()) || lkJob || (lkNext && !lkNext.seg)) { setTimeout(benchKokoro, 30000); return; }
+  benching = true;
+  try {
+    await kokoroGenerate('Warming up.', 'af_heart', 1);
+    const t = performance.now();
+    const d = await kokoroGenerate(BENCH_TEXT, 'af_heart', 1);
+    const rtf = (performance.now() - t) / 1000 / Math.max(0.5, d.audio.length / d.sr);
+    const was = liveKokoro();
+    prefs.kBench = { rtf: +rtf.toFixed(2), at: Date.now() }; savePrefs();
+    if (was !== liveKokoro()) {
+      buildVoices();
+      if (kChosen()) pnote(liveKokoro() ? 'The natural voice is fast enough on this device to play live.' : 'The natural voice is slower than speech on this device, so it prepares ahead (Locked listening); device voices play instantly.');
+    }
+  } catch (e) { logErr('benchmark: ' + e.message); }
+  benching = false;
+  showKdebug();
+}
+// Computers that passed before: load the natural voice in the background, so play starts at once.
+if (kok && !MOBILE && prefs.kHave && kChosen() && liveKokoro()) setTimeout(() => ensureKokoro(true, true).catch(() => {}), 1500);
+
 // The natural voice stopped answering (seen on some phones with several threads): restart it on
 // one thread and carry on; if that stalls too, say so and offer a device voice.
 async function kokoroStalled() {
+  logErr('natural voice stalled (threads ' + (prefs.kThreads || 'auto') + ')');
   resetKokoro(); kState = 'none'; kLoading = null; kok.clearCache();
   if (prefs.kThreads !== 1) {
     prefs.kThreads = 1; savePrefs();
@@ -1453,6 +1635,8 @@ document.addEventListener('keydown', e => {
   if ($('reader').hidden || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'n' || e.key === 'N') { e.preventDefault(); openNote(cur, true); }
   else if (e.key === ' ') { e.preventDefault(); playing ? pause() : play(); }
+  else if (e.key === 'j' || e.key === 'J') { e.preventDefault(); skip15(-1); }
+  else if (e.key === 'l' || e.key === 'L') { e.preventDefault(); skip15(1); }
   else if (e.key === 'ArrowRight') jump(cur + 1);
   else if (e.key === 'ArrowLeft') jump(cur - 1);
 });
@@ -1474,7 +1658,7 @@ async function importFiles(files) {
     try {
       const r = await readFile(f, cleanup(), setStatus);
       if (!r.paras.length && /\.pdf$/i.test(f.name)) { setStatus(`"${f.name}" looks like scanned pages with no text in them, so there's nothing to read aloud. Run it through text recognition (OCR) first, for example Adobe Acrobat's Scan & OCR or a free OCR app, then add the result.`, true); continue; }
-      await addReading(r.title, r.paras, 'file', '', { original: library ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null });
+      await addReading(bestTitle(r), r.paras, 'file', '', { note: r.note, original: library ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null });
     }
     catch (e) { setStatus(importError(f, e), true); }
   }
@@ -1640,13 +1824,29 @@ async function importInbox() {
 }
 // Some apps share a file under a generic name ("PDF document", "Attachment"); the title that came
 // with the share is better then.
-const GENERIC_NAME = /^(pdf document|epub publication|office open xml.*|data|attachment|document|shared|untitled)( \d+)?$/i;
+const GENERIC_NAME = /^(pdf document|epub publication|office open xml.*|data|attachment|document|shared|untitled|original)( \d+)?$/i;
+// A title for a reading whose file name says nothing ("original.pdf" in the library folder):
+// the given title, the document's own (PDF metadata, then its first heading), then `hint` (the
+// directory it came in), never "original".
+function bestTitle(r, given, hint) {
+  if (r.title && !GENERIC_NAME.test(r.title)) return r.title;
+  if (given && !GENERIC_NAME.test(given)) return given;
+  const ok = t => t && t.length >= 3 && t.length <= 140 && !GENERIC_NAME.test(t) && !/^(untitled|microsoft word|title)\b/i.test(t) && !/\.(docx?|pdf|indd|qxd)$/i.test(t);
+  if (ok(r.docTitle)) return r.docTitle.trim();
+  const h = firstHeading(r.paras || []);
+  if (ok(h)) return h;
+  return hint && !GENERIC_NAME.test(hint) ? hint : (h || r.title || 'Untitled');
+}
+function firstHeading(paras) {
+  const o = toReading('', paras.slice(0, 400)).outline || [];
+  return o.length ? o[0].title.trim() : '';
+}
 async function importNativeFile(path, name, title) {
   const res = await fetch(Capacitor.convertFileSrc(path));
   if (!res.ok) throw new Error(`Could not open ${name}.`);
   const file = new File([await res.blob()], name || 'document');
   const r = await readFile(file, cleanup(), setStatus);
-  await addReading(GENERIC_NAME.test(r.title) && title && !GENERIC_NAME.test(title) ? title : r.title, r.paras, 'file', '',
+  await addReading(bestTitle(r, title), r.paras, 'file', '',
     { original: library ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) } : null });
 }
 async function importUrl(url, title) {
@@ -1679,9 +1879,9 @@ function libUi(note, err) {
   $('libsync').hidden = !library; $('liboff').hidden = !library;
 }
 // A dropped file: read it like an import, without opening it.
-async function importDoc(name, bytes, folder) {
+async function importDoc(name, bytes, folder, hint) {
   const r = await readFile(new File([bytes], name), cleanup(), () => {});
-  return addReading(r.title, r.paras, 'file', '', { open: false, folder: folder || '' });
+  return addReading(bestTitle(r, '', hint), r.paras, 'file', '', { open: false, folder: folder || '' });
 }
 // Pick the library inside what was chosen: the folder itself if it is one already (or is named
 // Cheepify), otherwise a Cheepify folder inside it, so choosing "iCloud Drive" doesn't litter it.

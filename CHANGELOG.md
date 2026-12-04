@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.0 (2026-12-04)
+
+**Voices that always speak**
+- Phone and tablet browsers start on the best device voice, so the first tap on play always speaks. The natural voice is still there as "Natural voice (prepares ahead)": it plays through Locked listening, with an honest time estimate. It plays live only if a quick benchmark on that device shows it keeps up (RTF below 0.8). Computers keep Heart as the default when they pass too.
+- Never stuck: if a voice hasn't made a sound 3 seconds after play, the best device voice takes over for the session, and one line says why.
+- Voices, **Copy debug info**: version, browser, engine, speed, threads, isolation and recent errors, in one paste.
+- Fixed: on iPhone browsers, prepared audio kept from earlier didn't play.
+
+**Opening**
+- Opening a reading never waits on chapters. Chapter-finding in a PDF gets a few seconds; if the PDF stops answering (iPhone browsers can drop its worker when memory runs low), the reading opens without chapters and says so. Older readings get their chapters after they show.
+
+**Player**
+- Back 15 and forward 15 seconds, in the reader and in the mini player at the bottom of the library (J and L on a keyboard). Prepared audio seeks exactly; live voices jump to the sentence about 15 seconds away at the current speed.
+- The mini player's controls show at every width (the play button was invisible on desktop).
+
+**Library folder**
+- A reading's folder that has only its original file (or whose `reading.json` hasn't synced yet) is no longer mistaken for a Cheepify folder. Readings no longer come in titled "original": the title comes from the document (PDF title, first heading) or its folder name, and existing ones are fixed when opened.
+
 ## 1.0.0 (2026-12-04)
 
 The first public release of the web app and the Chrome extension.

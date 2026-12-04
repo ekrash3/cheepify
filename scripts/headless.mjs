@@ -22,7 +22,7 @@ export function serve(extra) {
     res.writeHead(200, headers);
     fs.createReadStream(file).pipe(res);
   });
-  return new Promise(ok => server.listen(0, '127.0.0.1', () => ok({ server, url: `http://127.0.0.1:${server.address().port}` })));
+  return new Promise(ok => server.listen(+process.env.CHEEPIFY_PORT || 0, '127.0.0.1', () => ok({ server, url: `http://127.0.0.1:${server.address().port}` })));
 }
 
 export function chromePath() {

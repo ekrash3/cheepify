@@ -39,7 +39,7 @@
 
 **As a Chrome extension:** *coming to the Chrome Web Store.* It opens in Chrome's side panel and adds the page you're reading with one click.
 
-The first time you press play, Cheepify downloads the natural voice once (about 90 MB). On mobile data it asks first.
+On a computer, the first time you play the natural voice it downloads once (about 90 MB); on mobile data it asks first. Until it's ready a device voice reads, so play always speaks.
 
 ## Quick tour
 
@@ -61,11 +61,11 @@ Everything stays on your device: your readings, notes and settings live in your 
 
 **Does it work offline?** Yes, after the first visit. The natural voice works offline once it's downloaded.
 
-**The natural voice is slow or stuck on my phone.** It's generated on the phone itself, so older phones can be slower than speech. Tap **Use a device voice instead**, or use **Locked listening** to prepare audio ahead. Cheepify restarts the voice by itself if it stalls. To see how fast it runs, turn on Voices, **Show natural voice speed** (below 1.0 keeps up).
+**Why does my phone's browser use a device voice?** The natural voice is generated on the device, and phone browsers run it about four times slower than speech. So phones start on the best device voice, and the natural voice prepares ahead instead: pick Heart, press play, choose how much to prepare, and it plays (even with the phone locked). If a quick check shows your device is fast enough, it plays live. If any voice stays silent for 3 seconds, a device voice takes over. For a bug report, use Voices, **Copy debug info**. The iPhone app plays Heart live.
 
 **Why does it stop when my iPhone locks?** iPhones stop web pages, in any browser, from speaking when the screen locks. Use **Locked listening** (the headphones button): it prepares audio ahead, which keeps playing locked.
 
-**Which voice should I use?** Heart, the natural voice, is the default and sounds best. Device voices start instantly and go up to 3x. On iPhone, voices marked Enhanced or Premium (Settings, Accessibility, Spoken Content, Voices) are much better than the defaults.
+**Which voice should I use?** Heart, the natural voice, sounds best: the default on computers and in the iPhone app; in phone browsers it prepares ahead. Device voices start instantly and go up to 3x. On iPhone, voices marked Enhanced or Premium (Settings, Accessibility, Spoken Content, Voices) are much better than the defaults.
 
 **My PDF says "scanned pages with no text".** It's a scan: pictures of pages. Run it through text recognition (OCR) first, for example Adobe Acrobat's Scan & OCR, then add the result.
 

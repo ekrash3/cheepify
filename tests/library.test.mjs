@@ -264,3 +264,25 @@ test('the pronunciation list syncs like the folders list', async () => {
   await a.scan(); await b.scan();
   assert.deepEqual(await B.getKV('pron'), [{ from: 'Bourdieu', to: 'boor-DYUH' }]);
 });
+
+test('a reading directory with only its original file is imported under the directory name, never as a folder', async () => {
+  const fs = memoryFs();
+  const S = fakeStore();
+  const calls = [];
+  const lib = createLibrary(fs, S, {
+    importDoc: async (name, bytes, folder, hint) => { calls.push([name, folder, hint]); await S.addReading(meta('h' + calls.length, { title: hint, folder }), paras, []); return 'h' + calls.length; },
+  });
+  await lib.scan();
+  await fs.writeBytes('Strategy/Netflix in 2011/original.pdf', new Uint8Array([1]));
+  await fs.writeBytes('Matching Dell/original.pdf', new Uint8Array([2]));
+  // Still syncing (state.json came first): left alone, and not a folder either.
+  await fs.writeText('Ryanair/state.json', '{}');
+  await fs.writeBytes('Ryanair/original.pdf', new Uint8Array([3]));
+  const r = await lib.scan();
+  assert.equal(r.imported, 2);
+  assert.deepEqual(calls.sort(), [['original.pdf', '', 'Matching Dell'], ['original.pdf', 'Strategy', 'Netflix in 2011']]);
+  assert.ok(fs.files.has('Strategy/Netflix in 2011/original.pdf') && fs.files.has('Strategy/Netflix in 2011/reading.json'));
+  assert.ok(fs.files.has('Matching Dell/reading.json'));
+  assert.ok(fs.files.has('Ryanair/original.pdf') && !fs.files.has('Ryanair/reading.json'));
+  assert.deepEqual(await S.getFolders(), ['Strategy']);
+});

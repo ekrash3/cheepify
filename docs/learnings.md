@@ -85,6 +85,14 @@ Newest context first within each section. Dates are when the thing was learned o
 - **The rebuild that swallowed taps:** re-rendering the whole library list on every background sync replaced the button under a finger mid-tap. Render only when the HTML would change.
 - **Going public:** `git filter-repo --mailmap --replace-text --replace-message` rewrote the author email, personal details and session links in every commit; the Apple team ID moved to a gitignored `ios/App/Signing.local.xcconfig` behind a committed `Signing.xcconfig`, with a unit test guarding the project file. Issues and comments are public too: scrub them, and delete old Actions runs (they show old commits).
 
+- **Live Kokoro isn't viable in phone browsers.** WebKit at iPhone size runs it at about RTF 4 on a real phone (0.8 on a Mac). Phones default to a device voice; Kokoro there works through Locked listening, and plays live only after an on-device benchmark under RTF 0.8. A 3-second no-audio rule hands any silent voice to the best device voice for the session.
+- **The 3-second rule shaped the first sentence:** the first spoken piece must be short (cut at a comma between 18 and 50 characters, else a space before 42). An 80-character head took 3 s to generate on a fast Mac. Warm start with a cached model is about 2 s from page open; the one-time benchmark gets one extra window if play lands on it.
+- **Never await a PDF worker call without a time limit.** iPhone browsers can drop pdf.js's worker under memory pressure, and every later call then never answers: the "Finding chapters…" hang. `within()` caps each call; bookmarks get 4 s, then font-size headings.
+- **WebKit can't play a Blob straight out of IndexedDB** (media error 4, "operation not supported"). Copy it into a fresh in-memory Blob first. The old check only tested that the cache was hit, not that it played.
+- **Library folder: a directory with `original.*` or `state.json` is a reading, never a Cheepify folder.** Treating it as a folder imported `original.pdf` as a new reading titled "original". The iPhone listing reports iCloud placeholders under their real names, so a reading still downloading is left alone.
+- **pdf.js exports are read-only getters:** to stub `getDocument` in a check, replace `globalThis.pdfjsLib` with a copy.
+- **Kokoro's model cache is per origin, port included.** The kokoro checks pin port 5190 (`CHEEPIFY_PORT`) so runs reuse the cached model.
+
 ## Process notes
 
 - **The maintainer works across this chat (planning) and Claude Code on his Mac (building).** Plans go in `docs/*.md` and issues; Claude Code builds from them and reports a phone test list.

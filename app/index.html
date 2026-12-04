@@ -86,6 +86,7 @@
       </ul>
       <p class="note" id="vcount"></p>
       <label class="ck" id="kdebugrow" hidden><input type="checkbox" id="kdebugck"> Show natural voice speed (a line under the player; below 1.0 means it keeps up)</label>
+      <div class="row"><button class="ghost sm" id="copydebug">Copy debug info</button><span class="note" id="copydebugnote" role="status"></span></div>
     </details>
     <details id="libbox" hidden>
       <summary>Library folder</summary>
@@ -260,7 +261,9 @@
   <div class="mline"><i id="mprog"></i></div>
   <div class="min">
     <button class="mopen" id="mopen"><span class="sr-only">Open </span><span class="mt" id="mtitle"></span><span class="mc" id="mchap"></span></button>
+    <button class="ib" id="mback" aria-label="Back 15 seconds" title="Back 15 seconds"><svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/><text x="12" y="16.2" text-anchor="middle" font-size="7.5" font-weight="700" font-family="system-ui,sans-serif">15</text></svg></button>
     <button class="ib mpp" id="mpp" aria-label="Play"><svg viewBox="0 0 24 24"><path id="mppath" d="M8 5v14l11-7z"/></svg></button>
+    <button class="ib" id="mfwd" aria-label="Forward 15 seconds" title="Forward 15 seconds"><svg viewBox="0 0 24 24"><path d="M12 5V2l5 4-5 4V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/><text x="12" y="16.2" text-anchor="middle" font-size="7.5" font-weight="700" font-family="system-ui,sans-serif">15</text></svg></button>
     <button class="ib" id="mclose" aria-label="Stop and close the reading" title="Close"><svg viewBox="0 0 24 24"><path d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z"/></svg></button>
   </div>
 </div>
@@ -272,8 +275,11 @@
     <div class="ctl">
       <div class="tp">
         <button class="ib" id="prev" aria-label="Previous sentence"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zM9.5 12 18 6v12z"/></svg></button>
+        <button class="ib" id="back15" aria-label="Back 15 seconds (J)" title="Back 15 seconds (J)"><svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/><text x="12" y="16.2" text-anchor="middle" font-size="7.5" font-weight="700" font-family="system-ui,sans-serif">15</text></svg></button>
         <button class="ib play" id="pp" aria-label="Play"><svg viewBox="0 0 24 24"><path id="ppath" d="M8 5v14l11-7z"/></svg></button>
+        <button class="ib" id="fwd15" aria-label="Forward 15 seconds (L)" title="Forward 15 seconds (L)"><svg viewBox="0 0 24 24"><path d="M12 5V2l5 4-5 4V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/><text x="12" y="16.2" text-anchor="middle" font-size="7.5" font-weight="700" font-family="system-ui,sans-serif">15</text></svg></button>
         <button class="ib" id="next" aria-label="Next sentence"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
+        <span class="brk" aria-hidden="true"></span>
         <button class="ib" id="notebtn" aria-label="Add a note here (N)" title="Add a note here (N)"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H8l-4 4zM7 8v2h10V8zm0 4v2h7v-2z"/></svg></button>
         <button class="ib" id="sleepbtn" aria-label="Sleep timer" title="Sleep timer"><svg viewBox="0 0 24 24"><path d="M14.5 3.2A9 9 0 1 0 20.8 15 7.2 7.2 0 0 1 14.5 3.2z"/></svg></button>
         <button class="ib" id="lockbtn" hidden aria-label="Locked listening: keep playing with the phone locked" title="Locked listening"><svg viewBox="0 0 24 24"><path d="M12 3a8 8 0 0 0-8 8v6a3 3 0 0 0 3 3h1v-8H6v-1a6 6 0 0 1 12 0v1h-2v8h1a3 3 0 0 0 3-3v-6a8 8 0 0 0-8-8z"/></svg></button>

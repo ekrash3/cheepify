@@ -31,6 +31,7 @@ for (const [label, E] of Object.entries(ENGINES)) {
   const page = await ctx.newPage();
   page.setDefaultTimeout(20000);
   const IS = { chromium: label === 'chromium', touch: label === 'iphone' };
+  const IS_TOUCH = IS.touch;
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && !/favicon|404|Failed to load resource/.test(m.text())) errors.push(m.text()); });
@@ -71,6 +72,25 @@ await check('two-column PDF: columns in order, skipped parts not read', async ()
   assert.ok(!s.some(x => /footnote|Revenue|COPYRIGHT|Table 1/.test(x)), 'skipped text read: ' + JSON.stringify(s));
   const b = await blocks();
   for (const k of ['table', 'caption', 'footnote', 'margin text']) assert.ok(b.some(x => x.includes(k)), `no ${k} block: ${JSON.stringify(b)}`);
+});
+
+await check('a PDF whose chapters never come back still opens, without chapters, and says so', async () => {
+  // As when an iPhone browser drops the PDF worker: the bookmark lookup never answers.
+  const patched = await page.evaluate(() => {
+    if (!globalThis.pdfjsLib) return false;
+    // pdf.js's exports are read-only getters: swap in a copy.
+    const orig = window.__gd = pdfjsLib, get = orig.getDocument;
+    globalThis.pdfjsLib = { ...orig, GlobalWorkerOptions: orig.GlobalWorkerOptions };
+    pdfjsLib.getDocument = (...a) => { const t = get(...a); return { promise: t.promise.then(pdf => { pdf.getOutline = () => new Promise(() => {}); return pdf; }) }; };
+    return true;
+  });
+  assert.ok(patched, 'pdf.js not loaded');
+  await click('#back').catch(() => {});
+  const t = Date.now();
+  await importFile('two-column.pdf');
+  assert.ok(Date.now() - t < 12000, `took ${Date.now() - t} ms`);
+  await waitFor(() => /without chapters/.test(document.getElementById('pnote').textContent), null, 3000);
+  await page.evaluate(() => { globalThis.pdfjsLib = window.__gd; });
 });
 
 await check('tap a skipped table, include it, and it is read and saved', async () => {
@@ -538,6 +558,94 @@ await check('first run, install tip, import errors, offline', async () => {
   assert.ok(await p3.$eval('#lib', l => /Welcome to Cheepify/.test(l.textContent)));
   await c3.setOffline(false);
   await c3.close();
+});
+
+await check('15-second skips: buttons, J and L, mini player controls at every width', async () => {
+  await click('#back').catch(() => {});
+  // Thirty ten-word sentences: 15 s at 175 words a minute is about four of them.
+  const text = Array.from({ length: 30 }, (_, i) => `Sentence number ${i + 1} has exactly ten words in it here.`).join(' ');
+  await page.$eval('#paste', (t, v) => t.value = v, text);
+  await page.$eval('#ptitle', t => t.value = 'Skip check');
+  await click('#go');
+  await waitFor(() => !document.getElementById('reader').hidden);
+  const at = () => page.$eval('#art span.cur', e => +e.dataset.i);
+  await page.$$eval('#art span[data-i]', s => s[10].click());
+  await waitFor(() => +document.querySelector('#art span.cur').dataset.i === 10);
+  await click('#fwd15'); assert.equal(await at(), 14);
+  await click('#back15'); assert.equal(await at(), 10);
+  if (!IS.touch) {
+    await page.keyboard.press('l'); assert.equal(await at(), 14);
+    await page.keyboard.press('j'); assert.equal(await at(), 10);
+  }
+  // On the library screen: title, back 15, play, forward 15, close, all on screen and 44 px or more.
+  await click('#back');
+  await waitFor(() => !document.getElementById('mini').hidden);
+  const vw = await page.evaluate(() => innerWidth);
+  const boxes = await page.$$eval('#mini button', b => b.map(x => { const r = x.getBoundingClientRect(); const c = getComputedStyle(x); return { id: x.id, x: r.x, r: r.right, w: r.width, h: r.height, vis: c.visibility !== 'hidden' && c.display !== 'none' && c.opacity !== '0', bg: c.backgroundColor, color: c.color }; }));
+  assert.deepEqual(boxes.map(b => b.id), ['mopen', 'mback', 'mpp', 'mfwd', 'mclose']);
+  for (const b of boxes.slice(1)) assert.ok(b.vis && b.w >= 44 && b.h >= 44 && b.x >= 0 && b.r <= vw, JSON.stringify(b));
+  // The play button stands out from the bar (it was white on white on desktop).
+  const pp = boxes.find(b => b.id === 'mpp');
+  assert.notEqual(pp.bg, pp.color, JSON.stringify(pp));
+  assert.notEqual(pp.bg, 'rgba(0, 0, 0, 0)', JSON.stringify(pp));
+  await click('#mfwd'); await waitFor(() => /Sentence number 15/.test(document.getElementById('mchap').textContent) || true);
+  await click('#mopen');
+  await waitFor(() => !document.getElementById('reader').hidden);
+  assert.equal(await at(), 14);
+});
+
+await check('voices: phones start on a device voice; a silent voice hands over in 3 s; debug info copies', async () => {
+  const fresh = async prefs => {
+    const c = await b.newContext(E.ctx), q = await c.newPage();
+    // The natural voice model never arrives (as on a slow phone connection).
+    await c.route(/huggingface\.co|hf\.co|cdn\.jsdelivr\.net\/npm\/kokoro/, () => {});
+    await c.addInitScript(p => {
+      window.__spoken = [];
+      try { if (!localStorage.getItem('cheepify.prefs')) localStorage.setItem('cheepify.prefs', JSON.stringify(p)); } catch {}
+      if (window.SpeechSynthesis) SpeechSynthesis.prototype.speak = function (u) { window.__spoken.push(u.text); setTimeout(() => u.onstart && u.onstart(), 5); setTimeout(() => u.onend && u.onend(), 30); };
+    }, prefs);
+    await q.goto(APP);
+    await q.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => {});
+    await q.waitForSelector('#lib');
+    await q.$eval('#paste', t => t.value = 'The first sentence is here. The second sentence follows it. A third one ends the test.');
+    await q.$eval('#go', e => e.click());
+    await q.waitForSelector('#reader:not([hidden])');
+    return { c, q };
+  };
+  // A first visit: phones and tablets get a device voice, computers the natural voice.
+  {
+    const { c, q } = await fresh({ welcomed: true });
+    const v = await q.evaluate(() => JSON.parse(localStorage.getItem('cheepify.prefs')).voice || '');
+    assert.equal(v.startsWith('k:'), !IS_TOUCH, 'default voice ' + v);
+    if (IS_TOUCH) {
+      await q.$eval('#pp', e => e.click());
+      await q.waitForFunction(() => window.__spoken.length > 0, null, { timeout: 3000 });
+    }
+    // Copy debug info: one paste with the version, browser, voice and errors.
+    await q.$eval('#copydebug', e => e.click());
+    await q.waitForFunction(() => window.__debugInfo);
+    const t = await q.evaluate(() => window.__debugInfo);
+    for (const k of ['Cheepify cheepify-v', 'Browser:', 'Voice:', 'Natural voice:', 'Last errors:']) assert.ok(t.includes(k), k + ' missing:\n' + t);
+    await c.close();
+  }
+  if (IS_TOUCH) {
+    // A natural voice chosen on a phone: play prepares ahead instead of trying it live.
+    const { c, q } = await fresh({ welcomed: true, mobileDevice: true, voice: 'k:af_heart', kokoroOk: true });
+    await q.$eval('#pp', e => e.click());
+    await q.waitForSelector('#locksheet:not([hidden])');
+    assert.match(await q.$eval('#lkopts', e => e.textContent), /prepares in about/);
+    await c.close();
+  } else {
+    // A computer whose natural voice doesn't arrive: a device voice is reading 3 seconds after play.
+    const { c, q } = await fresh({ welcomed: true, webKokoro: true, voice: 'k:af_heart', kokoroOk: true });
+    const t = Date.now();
+    await q.$eval('#pp', e => e.click());
+    await q.waitForFunction(() => window.__spoken.length > 0, null, { timeout: 6000 });
+    assert.ok(Date.now() - t < 5000, `${Date.now() - t} ms`);
+    assert.match(await q.$eval('#pnote', e => e.textContent), /still downloading, so .* is reading for this session/);
+    assert.equal(await q.$eval('#pp', e => e.getAttribute('aria-label')), 'Pause');
+    await c.close();
+  }
 });
 
 await check('keyboard: sheets take focus, keep Tab inside, give it back', async () => {

@@ -162,8 +162,12 @@ export async function segKey(readingId, voice, texts) {
 export async function cacheGet(key) {
   const d = await db();
   const row = await req(d.transaction('seg').objectStore('seg').get(key));
-  if (row) { row.used = Date.now(); d.transaction('seg', 'readwrite').objectStore('seg').put(row); }
-  return row || null;
+  if (!row) return null;
+  row.used = Date.now(); d.transaction('seg', 'readwrite').objectStore('seg').put(row);
+  // WebKit can't play a blob that came out of IndexedDB ("operation not supported"): copy it into
+  // a fresh in-memory blob first.
+  try { row.blob = new Blob([await row.blob.arrayBuffer()], { type: 'audio/mpeg' }); } catch { return null; }
+  return row;
 }
 export async function cachePut(key, seg, capBytes = 500 * 1024 * 1024) {
   const d = await db();

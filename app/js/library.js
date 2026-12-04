@@ -10,6 +10,18 @@
 
 export const FORMAT = 2;  // 1: everything under Readings/. 2: one folder per Cheepify folder.
 export const DOC_EXT = /\.(pdf|epub|docx|html?|txt|md)$/i;
+
+// What a directory's listing says it is: 'reading' (has reading.json), { original } (a reading's
+// directory without reading.json: still syncing, or made by hand; `original` names its original
+// file when that is all there is), or null (a Cheepify folder).
+export function readingDir(sub) {
+  const names = sub.filter(x => !x.dir).map(x => x.name);
+  if (names.includes('reading.json')) return 'reading';
+  const orig = names.find(n => /^original\./i.test(n) && DOC_EXT.test(n));
+  const parts = ['state.json', 'notes.md', 'notes.json'].some(n => names.includes(n));
+  if (!orig && !parts) return null;
+  return { original: orig && !parts && !sub.some(x => x.dir) ? orig : '' };
+}
 const TOMB_DAYS = 30;
 
 // A Finder-friendly name for a reading's or a folder's directory.
@@ -271,7 +283,10 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
       if (e.name.startsWith('.')) continue;
       if (!e.dir) { if (DOC_EXT.test(e.name) && !/^readme\.txt$/i.test(e.name)) drops.push({ path: e.name, folder: '' }); continue; }
       const sub = await fs.list(e.name);
-      if (sub.some(x => !x.dir && x.name === 'reading.json')) { found.push({ path: e.name, folder: '' }); continue; }
+      // A reading's directory, even one whose reading.json hasn't arrived yet: never a folder.
+      const kind = readingDir(sub);
+      if (kind === 'reading') { found.push({ path: e.name, folder: '' }); continue; }
+      if (kind) { if (kind.original) drops.push({ path: `${e.name}/${kind.original}`, folder: '', hint: e.name, dir: e.name }); continue; }
       folders.push(e.name);
       for (const x of sub) {
         if (x.name.startsWith('.')) continue;
@@ -301,7 +316,13 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
       let m = byDir.get(f.path);
       if (!m) {
         const rj = parse(await fs.read(`${f.path}/reading.json`));
-        if (!rj || !rj.id) continue; // still downloading, or not a reading
+        if (!rj || !rj.id) {
+          // Only the original file (a reading folder made by hand): import it, titled from the
+          // document or this directory. Anything else is still downloading, or not a reading.
+          const kind = readingDir(await fs.list(f.path));
+          if (kind && kind.original) drops.push({ path: `${f.path}/${kind.original}`, folder: f.folder, hint: baseOf(f.path), dir: f.path });
+          continue;
+        }
         const known = local.find(d => d.id === rj.id);
         if (!known) { if (await adopt(f.path, nameOf(f.folder))) { out.added++; seen.add(rj.id); } continue; }
         // Moved (in Finder or by another device), or not linked to this library yet.
@@ -338,11 +359,12 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
       const bytes = await fs.readBytes(d.path);
       if (!bytes) continue;
       const name = baseOf(d.path);
-      const id = await importDoc(name, bytes, nameOf(d.folder));
+      const id = await importDoc(name, bytes, nameOf(d.folder), d.hint || '');
       if (!id) continue;
+      // A hand-made reading directory goes first, so the new one can take its name.
+      if (d.dir) await fs.remove(d.dir); else await fs.remove(d.path);
       const m = await linked(id) || await writeReading((await store.listReadings()).find(x => x.id === id));
       await fs.writeBytes(`${m.dir}/original.${name.split('.').pop().toLowerCase()}`, bytes);
-      await fs.remove(d.path);
       out.imported++;
     }
     return out;

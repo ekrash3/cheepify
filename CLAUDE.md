@@ -29,6 +29,7 @@ npm run corpus       # The maintainer's real readings, outside git: ../local/che
 npm run check:kokoro # the real Kokoro model: default voice, first play, MP3, locked listening, RTF
 npm run check:ext    # the built extension in Chromium (after build:ext)
 npm run a11y         # axe-core audit; npm run perf (300-page PDF); npm run screenshots
+node scripts/open-big.mjs <big.pdf> --throttle 6   # open a big real PDF (Chromium with CPU throttling, WebKit iPhone): status timeline, never blocks
 CHEEPIFY_URL=https://ekrash3.github.io/cheepify/ npm run check   # the same checks on the live site
 ```
 

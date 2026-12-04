@@ -15,6 +15,14 @@ export function loadScript(name) {
   }));
 }
 
+// A PDF worker call that never answers (iPhone browsers can drop the worker when memory runs
+// low) must not hang the import: give up after `ms`.
+const LATE = Symbol('late');
+const within = (p, ms) => { let t; return Promise.race([p, new Promise(ok => { t = setTimeout(() => ok(LATE), ms); })]).finally(() => clearTimeout(t)); };
+const STUCK = () => new Error('The PDF stopped responding (the browser may be short of memory). Close other tabs and try again, or split the PDF.');
+// How long chapter-finding may take before the reading opens without chapters.
+export const CHAPTER_MS = 4000;
+
 async function readPdf(file, o, status) {
   status('Opening PDF…');
   await loadScript('pdf.min.js');
@@ -24,8 +32,10 @@ async function readPdf(file, o, status) {
   const pages = [], extras = [];
   for (let n = 1; n <= pdf.numPages; n++) {
     status(`Reading page ${n} of ${pdf.numPages}…`);
-    const page = await pdf.getPage(n);
-    const tc = await page.getTextContent();
+    const page = await within(pdf.getPage(n), 30000);
+    if (page === LATE) throw STUCK();
+    const tc = await within(page.getTextContent(), 30000);
+    if (tc === LATE) throw STUCK();
     const items = tc.items.filter(it => 'str' in it).map(it => fromPdfItem(it, tc.styles));
     const { lines, margin, linenums } = layoutPage(items, { width: page.view[2] - page.view[0] });
     pages.push(lines);
@@ -52,8 +62,18 @@ async function readPdf(file, o, status) {
   classifyLines(pages);
 
   // Headings: the PDF's own outline (bookmarks) when it has one, otherwise lines set larger than the body.
+  // Never blocks opening: the bookmarks get CHAPTER_MS, then the reading opens with font-size
+  // headings, or none.
   status('Finding chapters…');
-  if (!(await pdfOutlineMarks(pdf, pages))) fontSizeMarks(pages);
+  let note = '';
+  const marked = [];
+  const got = await within(pdfOutlineMarks(pdf, pages, marked).catch(() => false), CHAPTER_MS);
+  if (got === LATE) {
+    for (const x of marked) { delete x.marks; delete x.solo; } // half-done bookmarks: drop them
+    marked.length = 0;
+    note = 'Opened without chapters: finding them took too long.';
+  }
+  if (got !== true) { try { fontSizeMarks(pages); } catch { note = note || 'Opened without chapters.'; } }
 
   // Rebuild paragraphs from line spacing and short last lines. Heading lines stand alone.
   // Skipped lines become skip blocks; one that interrupts a paragraph (a footnote at the foot of
@@ -105,14 +125,16 @@ async function readPdf(file, o, status) {
     if (ended()) push();
   });
   push();
-  return paras;
+  let title = '';
+  try { const m = await within(pdf.getMetadata(), 2000); if (m !== LATE) title = (m.info && m.info.Title || '').trim(); } catch {}
+  return { paras, note, title };
 }
 
 const normTitle = x => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 // The PDF's bookmarks, mapped to the line where each starts (by title on that page, else by the
 // destination's height, else the top of the page). Returns false when there are none.
-async function pdfOutlineMarks(pdf, pages) {
+async function pdfOutlineMarks(pdf, pages, marked = []) {
   let outline = null;
   try { outline = await pdf.getOutline(); } catch {}
   if (!outline || !outline.length) return false;
@@ -137,6 +159,7 @@ async function pdfOutlineMarks(pdf, pages) {
       if (!line && typeof top === 'number') line = l.find(x => !x.kind && x.y <= top + 2);
       line = line || l.find(x => !x.kind) || l[0];
       (line.marks = line.marks || []).push(head(it.title, lv));
+      marked.push(line);
       if (byTitle && line.s.trim().length <= it.title.length * 1.3 + 6) line.solo = true;
       n++;
     } catch {}
@@ -293,11 +316,12 @@ export async function readPage(html, url, o, title = '') {
 
 // Returns { title, paras } with cleanup already applied.
 export async function readFile(file, o, status = () => {}) {
-  let title = file.name.replace(/\.[^.]+$/, ''), paras;
-  if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') paras = await readPdf(file, o, status);
+  let title = file.name.replace(/\.[^.]+$/, ''), paras, note = '', docTitle = '';
+  if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') ({ paras, note, title: docTitle } = await readPdf(file, o, status));
   else if (/\.epub$/i.test(file.name)) { const r = await readEpub(file, status); paras = r.paras; if (r.title) title = r.title; }
   else if (/\.docx$/i.test(file.name)) paras = await readDocx(file, status);
   else if (/\.x?html?$/i.test(file.name)) paras = htmlParas(await file.text());
   else paras = textToParas(await file.text());
-  return { title, paras: finishParas(paras, o) };
+  // docTitle: the document's own title (PDF metadata), for files with a meaningless name.
+  return { title, paras: finishParas(paras, o), note, docTitle };
 }
