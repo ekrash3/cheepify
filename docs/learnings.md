@@ -65,10 +65,6 @@ Newest context first within each section. Dates are when the thing was learned o
 - **`devicectl device copy to` can't create folders** in an app's App Group container, so it can't fake a Share Extension inbox. Use the Files share sheet, or the library folder, to get files onto the phone.
 - **A closed `<details>` hides its buttons from puppeteer's `page.click`;** click with `$eval(e => e.click())`.
 
-## Audio
-
-- **The "weird sibilance" on the phone was hiss from the int8 Kokoro model, not real "s" sounds.** Rendered on the Mac with the same model (sherpa-onnx 1.13.8 in Python), its strongest high band was 9 to 12 kHz, louder than 3 to 9 kHz, while speech sibilants sit around 4 to 8 kHz. A plain de-esser on 4.5 to 10.5 kHz barely touched it. An 8th-order low-pass at 9 kHz (`Deharsh` in `CheepifyKokoro.swift`) cuts it about 16 dB and leaves speech bands unchanged. The audio cache key gained a "v2" prefix so older, unfiltered audio isn't replayed. The web Kokoro engine doesn't have the filter yet. The fp32 model (#9) may not have the hiss at all.
-
 ## Process notes
 
 - **The maintainer works across this chat (planning) and Claude Code on his Mac (building).** Plans go in `docs/*.md` and issues; Claude Code builds from them and reports a phone test list.
