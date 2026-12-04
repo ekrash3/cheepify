@@ -24,7 +24,10 @@ if (NATIVE) document.documentElement.classList.add('native');
 
 // ---------- prefs ----------
 const PKEY = 'cheepify.prefs';
+// ?debug=1 on the link turns on the natural voice speed line (for reporting problems).
+const DEBUG_URL = /[?&]debug=1/.test(location.search);
 const prefs = Object.assign({ rate: 1, voice: '', fs: 20, folder: 'all', kokoro: false, nativeKokoro: false, showSkips: true }, (() => { try { return JSON.parse(localStorage.getItem(PKEY)) || {}; } catch { return {}; } })());
+if (DEBUG_URL) prefs.kdebug = true;
 const savePrefs = () => { try { localStorage.setItem(PKEY, JSON.stringify(prefs)); } catch {} };
 const setStatus = (t, err) => { $('status').textContent = t; $('status').className = 'status' + (err ? ' err' : ''); };
 const pnote = t => { $('pnote').textContent = t; };
@@ -1560,11 +1563,15 @@ function firstRun() {
   const ua = navigator.userAgent;
   $('a2hswhere').textContent = /CriOS/.test(ua) ? "at the top right of Chrome's address bar" : /FxiOS/.test(ua) ? "in Firefox's menu" : /EdgiOS/.test(ua) ? "in Edge's menu" : 'in Safari';
 }
+$('updgo').onclick = () => location.reload();
 $('a2hsok').onclick = () => { prefs.a2hs = true; savePrefs(); $('a2hs').hidden = true; };
 $('wclose').onclick = () => { prefs.welcomed = true; savePrefs(); $('welcome').hidden = true; };
 $('wsample').onclick = () => addReading(SAMPLE_TITLE, finishParas(textToParas(SAMPLE_TEXT), cleanup()), 'sample');
 if (!IS_EXT && !NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    // Look for a new version whenever the app comes back to the front.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
   // The first visit isn't cross-origin isolated until the service worker serves the page (see sw.js).
   // Reload once when it takes over, but only in the first seconds, before you've done anything;
   // otherwise it applies on the next visit.
@@ -1572,7 +1579,13 @@ if (!IS_EXT && !NATIVE && 'serviceWorker' in navigator && (location.protocol ===
   let touched = false;
   ['pointerdown', 'keydown', 'change', 'dragenter', 'drop', 'paste'].forEach(t => addEventListener(t, () => { touched = true; }, { once: true, capture: true }));
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (globalThis.crossOriginIsolated || touched || Date.now() - t0 > 4000 || doc || $('paste').value || sessionStorage.getItem('coiReload')) return;
+    // A new version took over: reload straight away if nothing has happened yet, otherwise offer it.
+    if (globalThis.crossOriginIsolated) {
+      if (!touched && Date.now() - t0 < 4000 && !doc) { location.reload(); return; }
+      $('upd').hidden = false;
+      return;
+    }
+    if (touched || Date.now() - t0 > 4000 || doc || $('paste').value || sessionStorage.getItem('coiReload')) return;
     sessionStorage.setItem('coiReload', '1');
     location.reload();
   });

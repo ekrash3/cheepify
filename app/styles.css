@@ -110,6 +110,7 @@ article span.press{background:light-dark(#fff3a8,#5a4d00)}
 .menu{display:grid;gap:8px;margin:8px 0}
 .card{border:1px solid var(--line);background:var(--card);border-radius:16px;padding:14px 16px;margin:0 0 16px}
 .card h2{margin:0 0 6px}
+.upd{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .card p{margin:0 0 10px}
 .ishare{width:18px;height:18px;vertical-align:-3px;fill:currentColor}
 .pronlist{list-style:none;margin:6px 0;padding:0}
