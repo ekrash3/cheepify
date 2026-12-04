@@ -16,7 +16,10 @@ document.querySelectorAll('.ext-only').forEach(e => e.hidden = !IS_EXT);
 document.querySelectorAll('.web-only').forEach(e => e.hidden = IS_EXT || NATIVE);
 document.querySelectorAll('.native-only').forEach(e => e.hidden = !NATIVE);
 document.querySelectorAll('.not-native').forEach(e => e.hidden = NATIVE);
-const IDLE_NOTE = NATIVE ? 'Keeps reading when you lock your phone.' : 'Keep the screen on while listening. Phones pause web audio when locked.';
+const TOUCH = matchMedia('(hover:none)').matches;
+const IDLE_NOTE = NATIVE ? 'Keeps reading when you lock your phone.'
+  : TOUCH ? 'Phones pause live speech when locked. To listen with the screen off, use Locked listening (the headphones button).'
+  : 'Keep this tab open while listening.';
 if (NATIVE) document.documentElement.classList.add('native');
 
 // ---------- prefs ----------

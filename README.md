@@ -1,58 +1,106 @@
 # Cheepify
 
-A free, open-source read-aloud app. Drop in a PDF, Word file, EPUB or article and listen, with the current sentence highlighted, your place saved, and voice notes bookmarked to the sentence you were on.
+**Free read-aloud for PDFs, Word files, EPUBs, articles and pasted text.** Press play and Cheepify reads to you in a natural voice, highlighting each sentence, keeping your place and your notes. No account, no subscription, no tracking: everything stays on your device.
 
-It runs as:
+**Open Cheepify: https://ekrash3.github.io/cheepify/** *(link goes live when the site is published)*
 
-- **A web app** you can install on your phone or computer (Add to Home Screen, or Install in Chrome/Edge). Works offline.
-- **A Chrome extension** that opens in the side panel and adds the page you're reading with one click.
-- **An iPhone app** (installed from Xcode) that reads in the natural Kokoro voice by default and keeps reading with the screen locked, with play/pause on the lock screen.
+<p>
+  <img src="docs/screenshots/iphone-reader.png" alt="Cheepify on an iPhone, reading with the current sentence highlighted" width="260">
+  <img src="docs/screenshots/desktop-reader.png" alt="Cheepify on a computer, reading a two-column PDF in order" width="520">
+</p>
 
-Everything stays on your device. There are no accounts, no servers and no tracking.
+## What it does
 
-## Features
+- **Reads almost anything:** PDF, Word (.docx), EPUB, web pages, HTML, Markdown and text, or paste text in.
+- **A natural voice, free:** Kokoro (the "Heart" voice) runs on your own device. Every voice your device has is in the menu too.
+- **Made for course readings:** two-column PDFs are read in order, and citations, footnotes, tables, captions, page headers and line numbers are skipped. Skipped text stays visible, dimmed, and one tap brings it back.
+- **Numbers read the way people say them:** "$4.2 billion", "12.5%", "1990-1995", "Chapter IV".
+- **Keeps going with the screen locked:** on iPhone, Locked listening prepares the next part as audio, with play, pause and skip on the lock screen.
+- **Notes and a Notebook:** press and hold any sentence to add a note; the Notebook collects them all, searchable, and exports to Markdown.
+- **Library:** folders, progress, a sleep timer that stops at the end of a chapter, MP3 export, and pronunciations you can teach it.
+- **Works offline** once it's open, and installs like an app.
 
-- **Formats:** PDF, Word (.docx), EPUB, HTML, Markdown and plain text, or paste any amount of text.
-- **Cleanup for academic readings:** reads two- and three-column PDFs column by column, and skips in-text citations like (Smith, 2019) and [12], footnote numbers, footnotes, figure and table captions, tables, chart text, line numbers, equations, repeated headers, footers and page numbers, sideways margin text, and References or Notes sections. Each one can be turned off in Cleanup options.
-- **Skipped text stays visible:** it's shown dimmed in the reader and isn't read aloud. Tap it to include it (or every one like it) from then on, or hide skipped text entirely.
-- **Reads numbers the way people say them:** years, ranges, money, percentages, units, dates, times, abbreviations like "et al." and "e.g.", and Roman numerals like "Chapter IV", for every voice.
-- **Voices:**
-  - Every voice your device and browser offer, best ones first and grouped by language.
-  - Optional **Kokoro** natural voices that run on your device (web app only). They download once (about 90 MB) when you switch them on.
-- **Reading:** tap any sentence to jump there, double-tap to play from it, speed from 0.75× to 3×, adjustable text size, a time-left estimate, and keyboard shortcuts.
-- **Chapters:** each reading gets an outline: the EPUB table of contents, PDF bookmarks (or headings set in a larger font), Word heading styles, web page headings, or heading and "Chapter 3" lines in plain text. **Contents** lists it and jumps there, the header shows the current chapter, and the progress bar marks where chapters start.
-- **Library:** collapsible folders you reorder by press-and-drag (drag readings into them too), Mark complete with a Show completed filter, progress bars, and backup and restore as a single JSON file. Going back to the library keeps the reading playing, with a mini player at the bottom.
-- **Library folder:** keep the library in a folder in iCloud Drive, Google Drive or Dropbox (iPhone app, and Chrome or Edge on a computer), so readings, places and notes match across devices. Cheepify folders are real folders there (Strategy in the app is `Cheepify/Strategy` in Finder), each reading is a plain folder with your notes in `notes.md`, and a PDF dropped into a folder is added to it. Pull down on your readings to sync.
-- **Sleep timer:** 5 to 60 minutes, or the end of the section, chapter or reading. It always stops at the end of a sentence, and a running timer has a +5 minutes button.
-- **Export MP3**: render a whole reading, a chapter or the rest of it, then play it anywhere. The web app uses a Kokoro voice. The iPhone app uses any iPhone voice and saves to Files, On My iPhone, Cheepify.
-- **Notes:** add a note with the note button, the **N** key, a long-press on a sentence (touch) or a right-click (mouse). Dictation works where the browser supports it (Chrome, Edge). On iPhone, use the keyboard's microphone. Each reading's notes export as Markdown.
+<p>
+  <img src="docs/screenshots/iphone-library.png" alt="The library on an iPhone, with readings in folders" width="200">
+  <img src="docs/screenshots/iphone-locked-listening.png" alt="Locked listening: prepare the rest of the chapter or the next 15, 30 or 60 minutes" width="200">
+  <img src="docs/screenshots/desktop-notebook.png" alt="The Notebook: every note in one place, grouped by folder and reading" width="400">
+</p>
 
-### Keyboard shortcuts
+## Get it
 
-| Key | Action |
-|---|---|
-| Space | Play / pause |
-| ← / → | Previous / next sentence |
-| N | Add a note at the current sentence |
-| Cmd/Ctrl + Enter | Save the note |
-| Esc | Close the note |
-| Alt + Shift + C | Open the extension's side panel |
+**On iPhone or iPad**
+1. Open the link above in **Safari**.
+2. Tap the **Share** button, then **Add to Home Screen**.
+3. Open Cheepify from your home screen. Tap **Open the sample reading** for a two-minute tour.
 
-## Use it
+**On Android:** open the link in Chrome, then tap **Install app** in the menu.
 
-### Web app
+**On a Mac or PC:** open the link in Chrome or Edge and click the install icon in the address bar (or just use it in a tab). In Safari on a Mac: File, **Add to Dock**.
 
-Open the hosted app (GitHub Pages) and install it from your browser.
+**As a Chrome extension:** *coming to the Chrome Web Store.* It opens in Chrome's side panel and adds the page you're reading with one click.
 
-To publish it: make the repo public, enable Pages under Settings, Pages with **Source = GitHub Actions**, then run the **Deploy web app to GitHub Pages** workflow once from the Actions tab. It runs only when started by hand.
+The first time you press play, Cheepify downloads the natural voice once (about 90 MB). On mobile data it asks first.
 
-Install it from your browser:
+## Quick tour
 
-- **iPhone / iPad:** Share, then Add to Home Screen.
-- **Android:** the Install prompt, or menu, then Install app.
-- **Desktop Chrome / Edge:** the install icon in the address bar.
+- **Tap** a sentence to jump there; **double-tap** to play from it.
+- **Press and hold** (or right-click) a sentence for a menu: add a note, play from here, copy, skip it, or fix how a word is said.
+- **Headphones button** (iPhone): Locked listening. Choose the rest of the chapter or the next 15, 30 or 60 minutes; keep Cheepify open while it prepares, then lock your phone.
+- **Moon button:** sleep timer, in minutes or at the end of a section or chapter.
+- **Contents** (the list button): jump to a chapter.
+- **Your readings:** folders open with the arrow; press and hold a folder or reading to drag it. Pull down to sync.
+- **Settings below the add box:** cleanup options, voices, pronunciations, a library folder and backups.
 
-### iPhone app
+## Privacy
+
+Everything stays on your device: your readings, notes and settings live in your browser (or in a folder you choose). There are no accounts, no servers of Cheepify's own, no analytics and no tracking. The natural voice model downloads from Hugging Face the first time you use it; nothing you read is sent anywhere. Details: [privacy](app/privacy.html) (also in the app).
+
+## FAQ
+
+**Is it really free?** Yes. It's open source (MIT). There's nothing to buy.
+
+**Does it work offline?** Yes, after the first visit. The natural voice works offline once it's downloaded.
+
+**Why does it stop when my iPhone locks?** iPhones stop web pages from speaking when the screen locks. Use **Locked listening** (the headphones button): it prepares audio ahead, which keeps playing locked.
+
+**Which voice should I use?** Heart, the natural voice, is the default and sounds best. Device voices start instantly and go up to 3x. On iPhone, voices marked Enhanced or Premium (Settings, Accessibility, Spoken Content, Voices) are much better than the defaults.
+
+**My PDF says "scanned pages with no text".** It's a scan: pictures of pages. Run it through text recognition (OCR) first, for example Adobe Acrobat's Scan & OCR, then add the result.
+
+**How do I move my library to another device?** Settings, Backup, Save backup, then Restore backup on the other device. On a computer with Chrome or Edge, you can instead keep the library in a folder (for example in iCloud Drive or Dropbox).
+
+**It mispronounces a name.** Press and hold the word, choose **Pronunciation**, and type how it sounds (for example "boor-DYUH").
+
+**Where do I report a problem?** [Open an issue on GitHub](https://github.com/ekrash3/cheepify/issues).
+
+## License
+
+The web app and the Chrome extension are [MIT](LICENSE). The personal iPhone build links espeak-ng (GPL-3.0) through sherpa-onnx, so if that iPhone app were ever distributed, it would be under GPL-3.0; see [the note](#the-iphone-app-personal-build) below.
+
+---
+
+# For developers
+
+Cheepify is one plain-JS web codebase (`app/`, no build step) that runs as a web app (GitHub Pages), a Chrome extension (side panel), and, wrapped with Capacitor, a personal iPhone app. How it fits together: [docs/architecture.md](docs/architecture.md); decisions and gotchas: [docs/learnings.md](docs/learnings.md); release notes: [CHANGELOG.md](CHANGELOG.md).
+
+### Publishing the web app
+
+Make the repo public, enable Pages under Settings, Pages with **Source = GitHub Actions**, then run the **Deploy web app to GitHub Pages** workflow from the Actions tab (it runs only when started by hand). The service worker serves the app cross-origin isolated, which the natural voice needs to run on several threads; see docs/learnings.md.
+
+### Chrome extension
+
+Until it's on the Chrome Web Store:
+
+1. Download `cheepify-extension-*.zip` from the latest **Build Chrome extension** workflow run (Actions tab), or build it yourself (below), and unzip it.
+2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and pick the unzipped folder.
+3. Click the Cheepify icon (or press Alt+Shift+C) to open the side panel. Right-click any page for **Read this page in Cheepify** or **Read selection in Cheepify**.
+
+Store submission steps: [docs/chrome-web-store.md](docs/chrome-web-store.md).
+
+### The iPhone app (personal build)
+
+The iPhone app is built from Xcode for personal use; it isn't on the App Store. Everyone else uses the web app, which does nearly everything (locked listening covers the lock screen).
+
 
 The iPhone app wraps the web app with [Capacitor](https://capacitorjs.com) and adds a native player (`ios/App/App/CheepifySpeech.swift`). It holds the whole reading, so it keeps going after the phone locks.
 
@@ -84,16 +132,6 @@ After changing anything in `app/`, run `npm run sync:ios` (or `npm run ios`) bef
 
 For more device voices, go to Settings, Accessibility, Spoken Content, Voices, English. Download a voice marked Enhanced or Premium, and it appears in Cheepify's menu. Siri's own voices aren't available to apps.
 
-### Chrome extension
-
-Until it's on the Chrome Web Store:
-
-1. Download `cheepify-extension-*.zip` from the latest **Build Chrome extension** workflow run (Actions tab), or build it yourself (below), and unzip it.
-2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and pick the unzipped folder.
-3. Click the Cheepify icon (or press Alt+Shift+C) to open the side panel. Right-click any page for **Read this page in Cheepify** or **Read selection in Cheepify**.
-
-The extension asks for permission to read a page only when you add one.
-
 ## Develop
 
 There's no build step for the web app. It's plain HTML, CSS and ES modules.
@@ -102,11 +140,15 @@ There's no build step for the web app. It's plain HTML, CSS and ES modules.
 npm run dev          # serves app/ at http://localhost:5173
 npm run build:ext    # builds dist/extension/ and dist/cheepify-extension-<version>.zip
 npm test             # unit tests (node --test): layout, cleanup, skipped text, normalization
-npm run check        # headless Chrome page checks with the synthetic fixtures in tests/fixtures/
+npm run check        # page checks in Chromium, WebKit and WebKit at iPhone size (Playwright)
+npm run check:kokoro # the natural voice for real: download, playback, MP3, locked listening, speed
+npm run a11y         # axe-core accessibility audit, light and dark, Chromium and WebKit
+npm run perf         # a synthetic 300-page PDF: import and reader timings
+npm run screenshots  # README and Chrome Web Store screenshots (synthetic readings only)
 npm run corpus       # import real readings kept outside git and diff the report (see below)
 ```
 
-The page checks and the corpus use the Chrome installed on your machine (`CHROME_PATH` to override).
+The checks use Playwright's Chromium and WebKit (`npx playwright install chromium webkit` once); the corpus uses the Chrome installed on your machine (`CHROME_PATH` to override).
 
 ### Test corpus
 
@@ -124,6 +166,9 @@ app/                 the web app (deployed to GitHub Pages as-is)
   js/library.js      library folder: file format and sync rules
   js/library-fs.js   folder access: browser (File System Access), iPhone plugin, in memory
   js/speech.js       device voices and the Kokoro engine
+  js/locked.js       locked listening: prepared MP3 segments, timing maps, audio polish, the audio cache
+  js/notebook.js     the Notebook: grouping, search and Markdown export
+  js/sample.js       the built-in sample reading
   js/kokoro-worker.js  runs Kokoro off the main thread
   vendor/            pdf.js, mammoth, JSZip, Readability (vendored so the extension works offline)
   vendor/capacitor.js  Capacitor's runtime, loaded only inside the iPhone app
@@ -139,7 +184,8 @@ When you change files in `app/`, bump `VERSION` in `app/sw.js` so installed copi
 
 ### Known limits
 
-- Phones stop live web speech when the screen locks. In the web app, keep the screen on or export an MP3. The iPhone app doesn't have this limit ([docs/ios-app-plan.md](docs/ios-app-plan.md)).
+- Phones stop live web speech when the screen locks; locked listening plays prepared audio instead, so it covers what's prepared (the rest of a chapter, or up to an hour at a time). The iPhone app plays live while locked.
+- The natural voice is generated on your device, so it needs a reasonably recent phone or computer; on older ones, prepare audio ahead or use a device voice.
 - Web pages can't use Siri's voices or voices inside other apps, only the voices the system exposes to the browser.
 - Kokoro isn't available in the extension, because Chrome extensions can't load the model runtime from a CDN.
 - Without a library folder, each browser and device keeps its own library (use Backup to move readings). The library folder needs the iPhone app or desktop Chrome or Edge; Safari and Firefox can't open folders, so there it stays per browser.
@@ -152,4 +198,4 @@ When you change files in `app/`, bump `VERSION` in `app/sw.js` so installed copi
 
 ## License
 
-MIT
+Web app and Chrome extension: [MIT](LICENSE). The iPhone app (`ios/`) links sherpa-onnx, which includes espeak-ng (GPL-3.0); builds of the iPhone app are therefore GPL-3.0 if they are ever distributed. The bundled Kokoro model is Apache-2.0.
