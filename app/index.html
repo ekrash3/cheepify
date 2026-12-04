@@ -23,7 +23,7 @@
     <h1 class="brand"><img src="icons/icon-192.png" alt="" width="46" height="46">Cheepify</h1>
     <p class="sub">Drop in a reading and press play. The current sentence stays highlighted, and your place is saved.</p>
     <div class="card" id="a2hs" hidden role="note">
-      <p><b>Install Cheepify on your iPhone:</b> tap the Share button <svg class="ishare" viewBox="0 0 24 24" aria-label="Share" role="img"><path d="M12 3l4 4-1.4 1.4L13 6.8V15h-2V6.8L9.4 8.4 8 7zM5 10h3v2H7v8h10v-8h-1v-2h3v12H5z"/></svg> in Safari, then <b>Add to Home Screen</b>. It opens full screen and works offline.</p>
+      <p><b>Install Cheepify on your iPhone:</b> tap the Share button <svg class="ishare" viewBox="0 0 24 24" aria-label="Share" role="img"><path d="M12 3l4 4-1.4 1.4L13 6.8V15h-2V6.8L9.4 8.4 8 7zM5 10h3v2H7v8h10v-8h-1v-2h3v12H5z"/></svg> <span id="a2hswhere">in Safari</span>, then <b>Add to Home Screen</b>. It opens full screen and works offline.</p>
       <button class="ghost sm" id="a2hsok">Got it</button>
     </div>
     <div class="card" id="welcome" hidden>
@@ -84,7 +84,7 @@
         <li class="not-native"><b>Windows:</b> Microsoft Edge lists "Natural" online voices, which are very good.</li>
       </ul>
       <p class="note" id="vcount"></p>
-      <label class="ck native-only" hidden><input type="checkbox" id="kdebugck"> Show Kokoro speed (a debug line under the player: below 1.0 means it's keeping up)</label>
+      <label class="ck" id="kdebugrow" hidden><input type="checkbox" id="kdebugck"> Show natural voice speed (a line under the player; below 1.0 means it keeps up)</label>
     </details>
     <details id="libbox" hidden>
       <summary>Library folder</summary>

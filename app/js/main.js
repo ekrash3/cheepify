@@ -7,7 +7,7 @@ import { createLibrary, notesMarkdown } from './library.js';
 import { groupNotes, notebookMarkdown, readingMarkdown, notePct } from './notebook.js';
 import { planRange, estimate, sentenceAt, timeOf, renderSegment, splitParts, segKey, cacheGet, cachePut } from './locked.js';
 import { webFs, nativeFs, webFolderSupported } from './library-fs.js';
-import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, KOKORO_VOICES, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
+import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, kokoroStats, resetKokoro, KOKORO_VOICES, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -471,6 +471,15 @@ const hooks = {
   onSentence(i) {
     cur = i; mark(true);
     if (nat) return true; // the native player enforces the sleep timer itself
+    if (isKokoro()) {
+      showKdebug();
+      // Slower than speech here: say so once, with the ways round it.
+      if (kokoroStats.calls >= 4 && kokoroStats.rtf > 1.1 && !slowWarned) {
+        slowWarned = true;
+        pnote('This device makes the natural voice a little slower than it speaks, so there may be pauses. For smooth listening, use Locked listening (headphones) to prepare ahead, or a device voice.');
+        $('pnalt').hidden = false;
+      }
+    }
     if (sleep && ((sleep.kind === 'min' && sleep.expired) || (sleep.kind === 'at' && i >= sleep.stopAt))) {
       playing = false; icon(); releaseLock(); dev.stop(); kok && kok.stop(); flushPos(); clearSleep();
       pnote('The sleep timer stopped playback. Sleep well.');
@@ -479,8 +488,19 @@ const hooks = {
     return true;
   },
   onEnd() { cur = S.length - 1; playing = false; icon(); releaseLock(); mark(); flushPos(); clearSleep(); pnote('Finished.'); },
-  onError(msg) { playing = false; icon(); releaseLock(); pnote(msg); },
-  onBusy(b) { pnote(b ? 'Preparing the voice…' : IDLE_NOTE); },
+  onError(msg) {
+    // A stalled natural voice: restart it once on a single thread, then offer a device voice.
+    if (msg === 'stalled' && isKokoro()) return kokoroStalled();
+    playing = false; icon(); releaseLock(); pnote(msg);
+  },
+  onBusy(b) {
+    clearTimeout(busyT);
+    pnote(b ? 'Preparing the voice…' : IDLE_NOTE);
+    // Taking a while: a device voice is one tap away.
+    if (b && isKokoro()) busyT = setTimeout(() => { if (/Preparing the voice/.test($('pnote').textContent)) $('pnalt').hidden = false; }, 4000);
+    else if (kState === 'ready') $('pnalt').hidden = true;
+    showKdebug();
+  },
   // Changes the native player made on its own: lock screen, calls, sleep timer, the end.
   onNativeState(d) {
     if (!doc) return;
@@ -492,6 +512,7 @@ const hooks = {
     else pnote(IDLE_NOTE);
   },
 };
+let busyT = null, slowWarned = false;
 const dev = createDeviceEngine(hooks);
 const kok = kokoroSupported() && !NATIVE ? createKokoroEngine(hooks) : null;
 const natp = NATIVE ? await nativePlugins().catch(e => { console.error(e); return null; }) : null;
@@ -512,6 +533,7 @@ function play() {
   if (lk) { lkAudio.play().catch(e => pnote("Couldn't play the prepared audio: " + e.message)); return; }
   if (!nat && !isKokoro() && !synth) { pnote('This browser has no built-in voices. Try Chrome, Safari or Edge.'); return; }
   playing = true; icon(); grabLock();
+  if (isKokoro()) kok.unlock();   // inside the tap: iPhones only start audio from a gesture
   // Web: the natural voice downloads on the first play, then playback starts.
   if (isKokoro() && kState !== 'ready') {
     ensureKokoro().then(ok => {
@@ -960,13 +982,20 @@ if (nat) {
 let kstats = null;
 function showKdebug() {
   const el = $('kdebug');
-  el.hidden = !(nat && prefs.kdebug);
+  el.hidden = !((nat || kok) && prefs.kdebug);
   if (el.hidden) return;
+  if (!nat) {
+    // Web: is the natural voice keeping up, and how is it running?
+    const k = kokoroStats;
+    el.textContent = `Natural voice ${k.status}${k.status === 'ready' ? ` · ${k.threads} thread${k.threads === 1 ? '' : 's'} · ${k.isolated ? 'isolated' : 'not isolated'} · ${k.cores} cores` : ''}${k.calls ? ` · RTF ${k.rtf.toFixed(2)} (last ${k.lastRtf.toFixed(2)}): ${k.rtf < 1 ? 'keeping up' : 'slower than speech'}` : ''}`;
+    return;
+  }
   const k = natKokoro || {};
   if (!kstats) { el.textContent = `Kokoro ${k.status || '…'}${k.threads ? ` · ${k.threads} threads` : ''}`; return; }
   const keep = kstats.rtf && kstats.rtf < 1 ? 'keeping up' : 'falling behind';
   el.textContent = `Kokoro RTF ${kstats.rtf.toFixed(2)} (last ${kstats.lastRtf.toFixed(2)}) · ${kstats.threads} threads · ${Math.round(kstats.buffered)} s ahead · ${kstats.waiting ? 'waiting for audio' : keep}`;
 }
+if ($('kdebugrow')) $('kdebugrow').hidden = !(NATIVE || kok);
 if ($('kdebugck')) {
   $('kdebugck').checked = !!prefs.kdebug;
   $('kdebugck').onchange = () => { prefs.kdebug = $('kdebugck').checked; savePrefs(); showKdebug(); };
@@ -1002,17 +1031,17 @@ function kokoroProgress() {
     // Files report one at a time, so measure against the whole model (about 92 MB) to keep it rising.
     const msg = `Downloading the natural voice (one time, about 90 MB)… ${Math.min(99, Math.round(100 * a / Math.max(b, 92e6)))}%`;
     $('kstatus').textContent = msg;
-    if (playing || kLoading) pnote(msg);
+    if ((playing || kLoading) && !/restarting/.test($('pnote').textContent)) pnote(msg);
   };
 }
-async function ensureKokoro(fromButton) {
+async function ensureKokoro(fromButton, quiet) {
   if (kState === 'ready') return true;
   if (!kLoading) {
     if (!fromButton && metered() && !prefs.kokoroOk && !(await askKokoro())) return false;
     prefs.kokoroOk = true; savePrefs();
     kState = 'loading'; $('pnalt').hidden = false;
-    pnote('Getting the natural voice ready…');
-    kLoading = loadKokoro(kokoroProgress()).then(() => {
+    if (!quiet) pnote('Getting the natural voice ready…');
+    kLoading = loadKokoro(kokoroProgress(), { threads: prefs.kThreads }).then(() => {
       kState = 'ready'; $('pnalt').hidden = true;
       $('kstatus').textContent = 'The natural voice is downloaded and works offline.'; $('kdl').hidden = true;
       pnote(IDLE_NOTE);
@@ -1021,6 +1050,20 @@ async function ensureKokoro(fromButton) {
   await kLoading;
   return true;
 }
+// The natural voice stopped answering (seen on some phones with several threads): restart it on
+// one thread and carry on; if that stalls too, say so and offer a device voice.
+async function kokoroStalled() {
+  resetKokoro(); kState = 'none'; kLoading = null; kok.clearCache();
+  if (prefs.kThreads !== 1) {
+    prefs.kThreads = 1; savePrefs();
+    pnote('The natural voice stalled, so it is restarting on a single processor thread…');
+    try { await ensureKokoro(false, true); if (playing) { kok.setRate(effRate()); kok.start(SP, cur); } return; } catch {}
+  }
+  playing = false; icon(); releaseLock();
+  pnote('The natural voice is too slow on this device right now. Use a device voice, or Locked listening (headphones) to prepare audio ahead.');
+  $('pnalt').hidden = false;
+}
+
 // One tap from the natural voice to the best device voice.
 function useDeviceVoice() {
   const d = [...$('voice').options].map(o => o.value).find(v => v.startsWith('d:') && !v.startsWith('d:kokoro:'));
@@ -1513,6 +1556,9 @@ function firstRun() {
   $('welcome').hidden = !!prefs.welcomed || lib.length > 0 || IS_EXT;
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   $('a2hs').hidden = !(IOS && !NATIVE && !IS_EXT && !standalone && !prefs.a2hs);
+  // Chrome, Firefox and Edge on iPhone can add to the Home Screen too (iOS 16.4 and later).
+  const ua = navigator.userAgent;
+  $('a2hswhere').textContent = /CriOS/.test(ua) ? "at the top right of Chrome's address bar" : /FxiOS/.test(ua) ? "in Firefox's menu" : /EdgiOS/.test(ua) ? "in Edge's menu" : 'in Safari';
 }
 $('a2hsok').onclick = () => { prefs.a2hs = true; savePrefs(); $('a2hs').hidden = true; };
 $('wclose').onclick = () => { prefs.welcomed = true; savePrefs(); $('welcome').hidden = true; };

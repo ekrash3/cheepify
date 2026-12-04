@@ -111,6 +111,32 @@ for (const [label, E] of Object.entries(ENGINES)) {
     await page.$eval('#lockoff', e => e.click());
   });
 
+  await check('a stalled voice recovers on one thread; the speed line shows how it runs', async () => {
+    const p3 = await ctx.newPage();
+    // Drop the first generation request on the floor, like the stall seen on a phone.
+    await p3.addInitScript(() => {
+      const post = Worker.prototype.postMessage; let dropped = false;
+      Worker.prototype.postMessage = function (m, ...r) { if (m && m.type === 'gen' && !dropped) { dropped = true; return; } return post.call(this, m, ...r); };
+      const p = JSON.parse(localStorage.getItem('cheepify.prefs') || '{}'); delete p.kThreads; p.kdebug = true; p.voice = 'k:af_heart'; p.kokoroOk = true; localStorage.setItem('cheepify.prefs', JSON.stringify(p));
+    });
+    await p3.goto(APP); await p3.waitForSelector('#lib');
+    await p3.evaluate(() => { window.__notes = []; new MutationObserver(() => window.__notes.push(document.getElementById('pnote').textContent)).observe(document.getElementById('pnote'), { childList: true, characterData: true, subtree: true }); });
+    await p3.fill('#paste', 'Strategy is about combining activities so that they fit and reinforce each other, which locks out imitators and creates a chain that is as strong as its strongest link. A short second sentence.');
+    await p3.$eval('#go', e => e.click());
+    await p3.waitForSelector('#reader:not([hidden])');
+    const t0 = Date.now();
+    await p3.$eval('#pp', e => e.click());
+    await p3.waitForFunction(() => window.__notes.some(n => /restarting on a single/.test(n)), null, { timeout: 120000 });
+    await p3.waitForFunction(() => document.getElementById('pnote').textContent === 'Finished.', null, { timeout: 180000 });
+    console.log(`      stalled, restarted on one thread, finished in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+    assert.equal(await p3.evaluate(() => JSON.parse(localStorage.getItem('cheepify.prefs')).kThreads), 1);
+    const line = await p3.$eval('#kdebug', e => e.textContent);
+    console.log('      ' + line);
+    assert.match(line, /1 thread .*RTF/);
+    await p3.evaluate(() => { const p = JSON.parse(localStorage.getItem('cheepify.prefs')); delete p.kThreads; delete p.kdebug; localStorage.setItem('cheepify.prefs', JSON.stringify(p)); });
+    await p3.close();
+  });
+
   await check('on mobile data, asks before downloading; "Use a device voice" switches', async () => {
     const p2 = await ctx.newPage();
     await p2.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true, type: 'cellular', effectiveType: '4g' } }));

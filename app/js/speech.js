@@ -49,22 +49,28 @@ export const KOKORO_VOICES = [
   ['bf_emma', 'Emma', 'UK'], ['bf_isabella', 'Isabella', 'UK'], ['bm_george', 'George', 'UK'], ['bm_fable', 'Fable', 'UK'],
 ];
 
-let worker = null, ready = null, seq = 0;
+let worker = null, ready = null, seq = 0, loadOpts = {};
 const pending = new Map();
+// What the running model reports, and how fast it generates (seconds of work per second of
+// audio, recent average and last call). Shown by "Show natural voice speed".
+export const kokoroStats = { status: 'none', threads: 0, isolated: false, cores: 0, rtf: 0, lastRtf: 0, calls: 0 };
 
 export function kokoroSupported() {
   // Extension pages can't load the model runtime from a CDN, so Kokoro is web-app only.
   return typeof Worker !== 'undefined' && !(globalThis.chrome && chrome.runtime && chrome.runtime.id);
 }
 
-export function loadKokoro(onProgress) {
+// opts.threads: 1 forces a single thread (the fallback after a stall).
+export function loadKokoro(onProgress, opts = {}) {
   if (ready) return ready;
+  loadOpts = opts;
+  kokoroStats.status = 'loading';
   worker = new Worker(new URL('./kokoro-worker.js', import.meta.url), { type: 'module' });
   ready = new Promise((ok, no) => {
     worker.onmessage = ({ data }) => {
       if (data.type === 'progress') onProgress && onProgress(data);
-      else if (data.type === 'ready') ok();
-      else if (data.type === 'load-error') { ready = null; no(new Error(data.message)); }
+      else if (data.type === 'ready') { Object.assign(kokoroStats, { status: 'ready', threads: data.threads, isolated: data.isolated, cores: data.cores }); ok(); }
+      else if (data.type === 'load-error') { ready = null; kokoroStats.status = 'failed'; no(new Error(data.message)); }
       else if (data.type === 'audio' || data.type === 'gen-error') {
         const p = pending.get(data.id);
         if (!p) return;
@@ -72,10 +78,23 @@ export function loadKokoro(onProgress) {
         data.type === 'audio' ? p.ok(data) : p.no(new Error(data.message));
       }
     };
-    worker.onerror = e => { ready = null; no(new Error(e.message || 'Kokoro failed to start')); };
-    worker.postMessage({ type: 'load' });
+    worker.onerror = e => {
+      // The worker died (often memory on a phone): fail what's waiting so nothing hangs.
+      for (const p of pending.values()) p.no(new Error('the voice stopped'));
+      pending.clear();
+      ready = null; kokoroStats.status = 'failed';
+      no(new Error(e.message || 'Kokoro failed to start'));
+    };
+    worker.postMessage({ type: 'load', threads: opts.threads });
   });
   return ready;
+}
+// Throw the running model away (a stall or a crash); the next loadKokoro starts a fresh one.
+export function resetKokoro() {
+  if (worker) try { worker.terminate(); } catch {}
+  for (const p of pending.values()) p.no(new Error('the voice was restarted'));
+  pending.clear();
+  worker = null; ready = null; kokoroStats.status = 'none';
 }
 
 // Raw audio for one sentence: { audio: Float32Array, sr }. Used by MP3 export.
@@ -85,35 +104,71 @@ export async function kokoroGenerate(text, voice, speed) {
   return generate(text, voice, speed);
 }
 
+// One Kokoro call, with a watchdog: a call that takes far longer than the speech it makes is
+// stalled (seen on phones), so it fails with 'stalled' instead of waiting forever. The limit is
+// generous: 25 s plus 3 s of work per second of expected speech (about 15 characters a second).
 function generate(text, voice, speed) {
-  const id = ++seq;
-  return new Promise((ok, no) => { pending.set(id, { ok, no }); worker.postMessage({ type: 'gen', id, text, voice, speed }); });
+  const id = ++seq, t0 = performance.now();
+  const limit = 25000 + 3000 * text.length / 15;
+  return new Promise((ok, no) => {
+    const timer = setTimeout(() => { if (pending.delete(id)) no(new Error('stalled')); }, limit);
+    pending.set(id, {
+      ok: d => {
+        clearTimeout(timer);
+        const r = (performance.now() - t0) / 1000 / Math.max(0.3, d.audio.length / d.sr);
+        kokoroStats.lastRtf = r; kokoroStats.rtf = kokoroStats.calls ? kokoroStats.rtf * 0.7 + r * 0.3 : r; kokoroStats.calls++;
+        ok(d);
+      },
+      no: e => { clearTimeout(timer); no(e); },
+    });
+    worker.postMessage({ type: 'gen', id, text, voice, speed });
+  });
+}
+
+// A quick opening for the first sentence after play: up to the first comma or semicolon between
+// 25 and 95 characters, or the last space before 60. The rest is generated meanwhile.
+export function headOf(t) {
+  if (t.length <= 90) return null;
+  const m = t.slice(25, 95).search(/[,;:]\s/);
+  let cut = m >= 0 ? 25 + m + 1 : t.lastIndexOf(' ', 60);
+  if (cut < 20) return null;
+  return [t.slice(0, cut).trim(), t.slice(cut).trim()];
 }
 
 export function createKokoroEngine(hooks) {
   let ctx = null, src = null, tok = 0, voice = 'af_heart', rate = 1, cache = new Map(), S = [];
   const key = i => `${i}|${voice}|${rate}`;
-  // One Kokoro call per batch of two or three short sentences (#4), split back at the pause
-  // between them; `alone` keeps the first sentence after play quick to start. Each sentence is
-  // loudness-normalized with faded ends and carries its pause (#8).
-  const get = (i, alone) => {
-    if (!cache.has(key(i))) {
-      const paraEnd = this_.paraEnd || new Set();
-      const ids = alone ? [i] : batches(S, i, Math.min(S.length, i + 6), paraEnd)[0];
-      const p = generate(ids.map(j => S[j]).join(' '), voice, rate).then(d => {
-        const parts = splitParts(d.audio, d.sr, ids.map(j => S[j]));
-        let off = 0;
-        return ids.map((j, k) => {
-          const y = polish(d.audio.subarray(off, off + parts[k]), d.sr);
-          off += parts[k];
-          const gap = Math.round(d.sr * pauseAfter(S[j], paraEnd.has(j)) / rate);
-          const buf = ctx.createBuffer(1, y.length + gap, d.sr);
-          buf.copyToChannel(y, 0);
-          return buf;
-        });
-      });
-      ids.forEach((j, k) => { if (!cache.has(key(j))) cache.set(key(j), p.then(b => b[k])); });
+  const toBuffer = (y, d, gapSec) => {
+    const gap = Math.round(d.sr * gapSec);
+    const buf = ctx.createBuffer(1, y.length + gap, d.sr);
+    buf.copyToChannel(y, 0);
+    return buf;
+  };
+  // Each sentence is a list of buffer promises, played in order. Usually one; a long first
+  // sentence after play is two (a quick opening, then the rest). Short sentences are generated
+  // two or three per Kokoro call (#4) and split at the pause between them; each is loudness-
+  // normalized with faded ends and carries its pause (#8).
+  const get = (i, first) => {
+    if (cache.has(key(i))) return cache.get(key(i));
+    const paraEnd = this_.paraEnd || new Set();
+    const head = first ? headOf(S[i]) : null;
+    if (head) {
+      const a = generate(head[0], voice, rate).then(d => toBuffer(polish(d.audio, d.sr), d, 0.04));
+      const b = a.then(() => generate(head[1], voice, rate)).then(d => toBuffer(polish(d.audio, d.sr), d, pauseAfter(S[i], paraEnd.has(i)) / rate));
+      cache.set(key(i), [a, b]);
+      return cache.get(key(i));
     }
+    const ids = first ? [i] : batches(S, i, Math.min(S.length, i + 6), paraEnd)[0];
+    const p = generate(ids.map(j => S[j]).join(' '), voice, rate).then(d => {
+      const parts = splitParts(d.audio, d.sr, ids.map(j => S[j]));
+      let off = 0;
+      return ids.map((j, k) => {
+        const y = polish(d.audio.subarray(off, off + parts[k]), d.sr);
+        off += parts[k];
+        return toBuffer(y, d, pauseAfter(S[j], paraEnd.has(j)) / rate);
+      });
+    });
+    ids.forEach((j, k) => { if (!cache.has(key(j))) cache.set(key(j), [p.then(b => b[k])]); });
     return cache.get(key(i));
   };
   const prune = i => { for (const k of cache.keys()) { const n = +k.split('|')[0]; if (n < i - 1 || n > i + 6) cache.delete(k); } };
@@ -123,35 +178,53 @@ export function createKokoroEngine(hooks) {
     maxRate: 2,
     setVoice(v) { voice = v; cache.clear(); },
     setRate(r) { rate = r; cache.clear(); },
+    // Call from the play tap itself: iPhones only start audio inside a user gesture, and the
+    // first play may start minutes later, after the model downloads.
+    unlock() {
+      try {
+        ctx = ctx || new AudioContext();
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        const b = ctx.createBufferSource(); b.buffer = ctx.createBuffer(1, 1, 22050); b.connect(ctx.destination); b.start();
+      } catch {}
+    },
+    clearCache() { cache.clear(); },
     async start(text, i) {
       const t = ++tok;
       S = text;
       if (src) { try { src.onended = null; src.stop(); } catch {} src = null; }
       ctx = ctx || new AudioContext();
-      if (ctx.state === 'suspended') await ctx.resume();
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});   // never wait on it: it can hang outside a tap
       if (i >= S.length) return hooks.onEnd();
-      if (!ready) return hooks.onError('The Kokoro voice is not loaded yet. Turn it on under Voices.');
+      if (!ready) return hooks.onError('The natural voice is not loaded yet.');
       prune(i);
       const fresh = !cache.has(key(i));
       hooks.onBusy && hooks.onBusy(fresh);
-      let buf;
-      try { await ready; buf = await get(i, fresh); } catch (e) { if (t === tok) hooks.onError('Kokoro voice failed: ' + e.message); return; }
+      let parts;
+      try { await ready; parts = get(i, fresh); await parts[0]; }
+      catch (e) { if (t === tok) { cache.delete(key(i)); hooks.onError(e.message === 'stalled' ? 'stalled' : 'Kokoro voice failed: ' + e.message, e); } return; }
       if (t !== tok) return;
       hooks.onBusy && hooks.onBusy(false);
-      for (let j = i + 1; j <= Math.min(i + 3, S.length - 1); j++) get(j).catch(() => {});
-      src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(ctx.destination);
-      src.onended = () => {
+      for (let j = i + 1; j <= Math.min(i + 3, S.length - 1); j++) get(j)[0].catch(() => {});
+      const playPart = async k => {
+        let buf;
+        try { buf = await parts[k]; } catch (e) { if (t === tok) { cache.delete(key(i)); hooks.onError(e.message === 'stalled' ? 'stalled' : 'Kokoro voice failed: ' + e.message, e); } return; }
         if (t !== tok) return;
-        if (i >= S.length - 1) return hooks.onEnd();
-        if (hooks.onSentence(i + 1) === false) return;
-        this.start(S, i + 1);
+        src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.onended = () => {
+          if (t !== tok) return;
+          if (k + 1 < parts.length) return playPart(k + 1);
+          if (i >= S.length - 1) return hooks.onEnd();
+          if (hooks.onSentence(i + 1) === false) return;
+          this_.start(S, i + 1);
+        };
+        src.start();
       };
-      src.start();
+      playPart(0);
     },
     pause() { tok++; if (src) { try { src.onended = null; src.stop(); } catch {} src = null; } },
-    stop() { this.pause(); },
+    stop() { this_.pause(); },
   };
   return this_;
 }

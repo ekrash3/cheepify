@@ -29,8 +29,8 @@
 ## Get it
 
 **On iPhone or iPad**
-1. Open the link above in **Safari**.
-2. Tap the **Share** button, then **Add to Home Screen**.
+1. Open the link above in **Safari** or **Chrome** (on iPhone both use Apple's engine, so they work the same).
+2. Tap the **Share** button (in Chrome, at the top right of the address bar), then **Add to Home Screen**.
 3. Open Cheepify from your home screen. Tap **Open the sample reading** for a two-minute tour.
 
 **On Android:** open the link in Chrome, then tap **Install app** in the menu.
@@ -61,7 +61,9 @@ Everything stays on your device: your readings, notes and settings live in your 
 
 **Does it work offline?** Yes, after the first visit. The natural voice works offline once it's downloaded.
 
-**Why does it stop when my iPhone locks?** iPhones stop web pages from speaking when the screen locks. Use **Locked listening** (the headphones button): it prepares audio ahead, which keeps playing locked.
+**The natural voice is slow or stuck on my phone.** It's generated on the phone itself, so older phones can be slower than speech. Tap **Use a device voice instead**, or use **Locked listening** to prepare audio ahead. Cheepify restarts the voice by itself if it stalls. To see how fast it runs, turn on Voices, **Show natural voice speed** (below 1.0 keeps up).
+
+**Why does it stop when my iPhone locks?** iPhones stop web pages, in any browser, from speaking when the screen locks. Use **Locked listening** (the headphones button): it prepares audio ahead, which keeps playing locked.
 
 **Which voice should I use?** Heart, the natural voice, is the default and sounds best. Device voices start instantly and go up to 3x. On iPhone, voices marked Enhanced or Premium (Settings, Accessibility, Spoken Content, Voices) are much better than the defaults.
 
