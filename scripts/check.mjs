@@ -1,38 +1,58 @@
-// Headless page checks: open the web app in headless Chrome, import the synthetic fixtures through
-// the file picker, and check reading order, skipped text, including it, and that nothing errors.
-//   npm run check
+// Page checks: open the web app in Chromium, desktop WebKit (Safari's engine) and WebKit with an
+// iPhone 17 viewport and touch, import the synthetic fixtures, and check reading order, skipped
+// text, the library, folders and more. Chromium-only checks (the library folder needs the File
+// System Access API) are marked.
+//   npm run check                 every engine
+//   npm run check -- chromium     one engine: chromium, webkit or iphone
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { ROOT, serve, browser } from './headless.mjs';
+import { chromium, webkit, devices } from 'playwright';
+import { ROOT, serve } from './headless.mjs';
 
 const FIX = path.join(ROOT, 'tests', 'fixtures');
+export const IPHONE_17 = { ...devices['iPhone 16'], viewport: { width: 402, height: 874 }, screen: { width: 402, height: 874 }, deviceScaleFactor: 3 };
+const ENGINES = {
+  chromium: { type: chromium, ctx: { viewport: { width: 1280, height: 900 } } },
+  webkit: { type: webkit, ctx: { viewport: { width: 1280, height: 900 } } },
+  iphone: { type: webkit, ctx: IPHONE_17 },
+};
+const only = process.argv[2];
 const { server, url } = await serve();
-const b = await browser();
-const page = await b.newPage();
-const errors = [];
-page.on('pageerror', e => errors.push(e.message));
-page.on('console', m => { if (m.type() === 'error' && !/favicon|404/.test(m.text())) errors.push(m.text()); });
-let failed = 0;
-const check = async (name, f) => {
-  try { await f(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '\n     ', e.message.split('\n').slice(0, 6).join('\n      ')); }
-};
-const sentences = () => page.$$eval('#art span[data-i]', s => s.map(x => x.cloneNode(true)).map(x => { x.querySelectorAll('.sk').forEach(k => k.remove()); return x.textContent.trim(); }));
-const blocks = () => page.$$eval('#art p.sk', s => s.map(x => x.dataset.label));
-const importFile = async name => {
-  const before = await page.$$eval('#lib [data-id]', l => l.length).catch(() => 0);
-  const input = await page.$('#file');
-  await input.uploadFile(path.join(FIX, name));
-  await page.waitForFunction(() => !document.getElementById('reader').hidden && document.querySelectorAll('#art span[data-i]').length > 0, { timeout: 20000 });
-  return before;
-};
+let failedTotal = 0;
 
-// Record what the device voice is asked to say (headless Chrome has no voices).
-await page.evaluateOnNewDocument(() => {
-  window.__spoken = [];
-  if (window.SpeechSynthesis) SpeechSynthesis.prototype.speak = function (u) { window.__spoken.push(u.text); setTimeout(() => u.onend && u.onend(), 5); };
-});
-await page.goto(url + '/app/index.html');
-await page.waitForSelector('#file', { hidden: true });
+for (const [label, E] of Object.entries(ENGINES)) {
+  if (only && only !== label) continue;
+  console.log(`\n== ${label} ==`);
+  const b = await E.type.launch();
+  const ctx = await b.newContext(E.ctx);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(20000);
+  const IS = { chromium: label === 'chromium', touch: label === 'iphone' };
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error' && !/favicon|404|Failed to load resource/.test(m.text())) errors.push(m.text()); });
+  let failed = 0;
+  const check = async (name, f, when = true) => {
+    if (!when) { console.log('skip', name); return; }
+    try { await f(); console.log('ok  ', name); } catch (e) { failed++; console.log('FAIL', name, '\n     ', String(e.message).split('\n').slice(0, 6).join('\n      ')); }
+  };
+  // Puppeteer-style helpers, so the checks read the same: waitFor(fn, arg, timeout).
+  const waitFor = (fn, arg, timeout) => page.waitForFunction(fn, arg, timeout ? { timeout } : {});
+  const sentences = () => page.$$eval('#art span[data-i]', s => s.map(x => x.cloneNode(true)).map(x => { x.querySelectorAll('.sk').forEach(k => k.remove()); return x.textContent.trim(); }));
+  const blocks = () => page.$$eval('#art p.sk', s => s.map(x => x.dataset.label));
+  const click = sel => page.waitForSelector(sel, { state: 'attached' }).then(() => page.$eval(sel, e => e.click()));
+  const importFile = async name => {
+    await page.setInputFiles('#file', path.join(FIX, name));
+    await waitFor(() => !document.getElementById('reader').hidden && document.querySelectorAll('#art span[data-i]').length > 0, null, 30000);
+  };
+
+  // Record what the device voice is asked to say (headless browsers have no voices).
+  await ctx.addInitScript(() => {
+    window.__spoken = [];
+    if (window.SpeechSynthesis) SpeechSynthesis.prototype.speak = function (u) { window.__spoken.push(u.text); setTimeout(() => u.onend && u.onend(), 5); };
+  });
+  await page.goto(url + '/app/index.html');
+  await page.waitForSelector('#lib');
 
 await check('two-column PDF: columns in order, skipped parts not read', async () => {
   await importFile('two-column.pdf');
@@ -48,18 +68,18 @@ await check('two-column PDF: columns in order, skipped parts not read', async ()
 
 await check('tap a skipped table, include it, and it is read and saved', async () => {
   const n0 = (await sentences()).length;
-  await page.click('#art p.sk[data-label="Skipped table"]');
+  await click('#art p.sk[data-label="Skipped table"]');
   await page.waitForSelector('#skipsheet:not([hidden])');
-  await page.click('#skone');
-  await page.waitForFunction(n => document.querySelectorAll('#art span[data-i]').length > n, {}, n0);
+  await click('#skone');
+  await waitFor(n => document.querySelectorAll('#art span[data-i]').length > n, n0);
   const s = await sentences();
   assert.ok(s.some(x => /Revenue 10\.5 12\.25 14\.0/.test(x)), 'table text not included with its decimals: ' + JSON.stringify(s));
   assert.ok(!(await blocks()).includes('Skipped table'));
   // Survives a reload.
   await page.reload();
   await page.waitForSelector('#lib [data-id]');
-  await page.click('#lib [data-id]');
-  await page.waitForFunction(() => document.querySelectorAll('#art span[data-i]').length > 0);
+  await click('#lib [data-id]');
+  await waitFor(() => document.querySelectorAll('#art span[data-i]').length > 0);
   assert.ok((await sentences()).some(x => /Revenue 10\.5/.test(x)), 'not saved');
 });
 
@@ -71,7 +91,7 @@ await check('show skipped text toggle hides them', async () => {
 });
 
 await check('HTML: citations inline, caption, table and footnote skipped', async () => {
-  await page.click('#back').catch(() => {});
+  await click('#back').catch(() => {});
   await importFile('sample.html');
   const s = await sentences();
   assert.ok(s.includes('Competition shapes strategy in every industry.'), JSON.stringify(s));
@@ -80,11 +100,11 @@ await check('HTML: citations inline, caption, table and footnote skipped', async
   const b = await blocks();
   for (const k of ['caption', 'table', 'footnote']) assert.ok(b.some(x => x.includes(k)), `no ${k}: ${JSON.stringify(b)}`);
   // Include all (both) citations.
-  await page.click('#art span.sk');
+  await click('#art span.sk');
   await page.waitForSelector('#skipsheet:not([hidden])');
   assert.equal(await page.$eval('#skall', x => x.textContent), 'Include all 2');
-  await page.click('#skall');
-  await page.waitForFunction(() => [...document.querySelectorAll('#art span[data-i]')].some(x => x.textContent.includes('(Porter, 1979)') && !x.querySelector('.sk')));
+  await click('#skall');
+  await waitFor(() => [...document.querySelectorAll('#art span[data-i]')].some(x => x.textContent.includes('(Porter, 1979)') && !x.querySelector('.sk')));
   const s2 = await sentences();
   assert.ok(s2.includes('Competition shapes strategy in every industry (Porter, 1979).') && s2.includes('It is measured in many ways [3].'), JSON.stringify(s2));
 });
@@ -94,18 +114,79 @@ await check('voices get normalized text; the reader shows it as written', async 
   assert.ok(i >= 0);
   await page.$eval(`#art span[data-i="${i}"]`, e => e.click());
   await page.evaluate(() => { window.__spoken = []; });
-  await page.click('#pp');
-  await page.waitForFunction(() => window.__spoken.length > 0);
-  await page.click('#pp');
+  await click('#pp');
+  await waitFor(() => window.__spoken.length > 0);
+  await click('#pp');
   const said = await page.evaluate(() => window.__spoken[0]);
   assert.equal(said, 'In twenty nineteen the market grew twelve point five percent to four point two billion dollars, about three times the nineteen ninety to nineteen ninety-five average.');
   assert.ok((await sentences()).includes('In 2019 the market grew 12.5% to $4.2 billion, about 3x the 1990-1995 average.'));
 });
 
+await check('reader parity: contents, double-tap, long-press menu and skip, sleep timer, mini player', async () => {
+  if (!(await page.$eval('#reader', r => r.hidden))) await click('#back');
+  await page.fill('#ptitle', 'Parity');
+  await page.fill('#paste', 'Chapter 1\n\nFirst chapter sentence one. First chapter sentence two. Sponsored content 1.\n\nChapter 2\n\nSecond chapter sentence one. Second chapter sentence two. Sponsored content 2.\n\nChapter 3\n\nThird chapter sentence one. Third chapter sentence two.');
+  await click('#go');
+  await waitFor(() => !document.getElementById('reader').hidden && [...document.querySelectorAll('#art span[data-i]')].some(s => s.textContent.includes('Third chapter')));
+  const idxOf = t => page.$$eval('#art span[data-i]', (s, t) => { const x = s.find(e => e.textContent.includes(t)); return x ? +x.dataset.i : -1; }, t);
+  const curText = () => page.$eval('#art span.cur', e => e.textContent);
+  // Contents: three chapters, tap the third.
+  await click('#tocbtn');
+  await waitFor(() => document.querySelectorAll('#toclist [data-k]').length >= 3);
+  await page.$$eval('#toclist [data-k]', b => b[2].click());
+  await waitFor(() => /Chapter 3|Third chapter/.test(document.querySelector('#art span.cur')?.textContent || ''));
+  // Double-tap a sentence: it plays from there.
+  const i2 = await idxOf('Second chapter sentence one');
+  await page.evaluate(() => { window.__spoken = []; });
+  await page.$eval(`#art span[data-i="${i2}"]`, e => { e.click(); e.click(); });
+  await waitFor(() => window.__spoken.length > 0);
+  assert.equal(await page.evaluate(() => window.__spoken[0]), 'Second chapter sentence one.');
+  await click('#pp');   // pause
+  // Long press (touch) or right-click opens the menu; "Skip all like this" skips both sponsored lines.
+  const sp = await idxOf('Sponsored content 1');
+  if (IS.touch) {
+    await page.evaluate(async i => {
+      const el = document.querySelector(`#art span[data-i="${i}"]`), r = el.getBoundingClientRect();
+      const fire = type => { const ev = new Event(type, { bubbles: true, cancelable: true }); const t = { clientX: r.x + 5, clientY: r.y + 5, target: el }; Object.defineProperty(ev, 'touches', { value: type === 'touchend' ? [] : [t] }); el.dispatchEvent(ev); };
+      fire('touchstart'); await new Promise(r => setTimeout(r, 650)); fire('touchend');
+    }, sp);
+  } else await page.$eval(`#art span[data-i="${sp}"]`, e => e.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+  await page.waitForSelector('#pmenu:not([hidden])');
+  assert.equal(await page.$eval('#pmskipall', b => b.textContent), 'Skip all like this (2)');
+  await click('#pmskipall');
+  await waitFor(() => ![...document.querySelectorAll('#art span[data-i]')].some(s => s.textContent.includes('Sponsored')));
+  assert.equal((await blocks()).filter(b => /text you skipped/.test(b)).length, 2);
+  // Tap one back in: "Include all 2" restores both.
+  await click('#art p.sk[data-label="Skipped text you skipped"]');
+  await page.waitForSelector('#skipsheet:not([hidden])');
+  await click('#skall');
+  await waitFor(() => [...document.querySelectorAll('#art span[data-i]')].filter(s => s.textContent.includes('Sponsored')).length === 2);
+  // Sleep timer at the end of the chapter: playing from chapter 1 stops before chapter 2.
+  await page.$eval(`#art span[data-i="${await idxOf('First chapter sentence one')}"]`, e => e.click());
+  await click('#sleepbtn');
+  await click('#sleepsheet [data-at="chapter"]');
+  await page.evaluate(() => { window.__spoken = []; });
+  await click('#pp');
+  await waitFor(() => document.getElementById('pp').getAttribute('aria-label') === 'Play' && window.__spoken.length > 0, null, 10000);
+  const said = await page.evaluate(() => window.__spoken);
+  assert.equal(said[said.length - 1], 'Sponsored content one.', JSON.stringify(said));
+  assert.ok(!said.some(t => /Chapter 2|Second chapter/.test(t)), JSON.stringify(said));
+  // Mini player: back to the library keeps the reading; play and pause from there; reopen.
+  await click('#back');
+  await page.waitForSelector('#mini:not([hidden])');
+  assert.equal(await page.$eval('#mtitle', e => e.textContent), 'Parity');
+  await page.evaluate(() => { window.__spoken = []; });
+  await click('#mpp');
+  await waitFor(() => window.__spoken.length > 0);
+  await click('#mpp');
+  await click('#mopen');
+  await page.waitForSelector('#reader:not([hidden])');
+});
+
 // The library folder, with the browser's private file system standing in for a picked folder
 // (same FileSystemDirectoryHandle API, no picker needed).
-await check('library folder: saves readings, imports a dropped file, follows another device', async () => {
-  await page.click('#back').catch(() => {});
+await check('library folder (Chromium): saves readings, imports a dropped file, follows another device', async () => {
+  await click('#back').catch(() => {});
   await page.evaluate(async () => {
     const root = await navigator.storage.getDirectory();
     const lib = await root.getDirectoryHandle('Cheepify', { create: true });
@@ -116,7 +197,7 @@ await check('library folder: saves readings, imports a dropped file, follows ano
     db.close();
   });
   await page.reload();
-  await page.waitForFunction(() => /Synced/.test(document.getElementById('libnote').textContent), { timeout: 20000 });
+  await waitFor(() => /Synced/.test(document.getElementById('libnote').textContent), null, 20000);
   // Every file under the library, as paths.
   const tree = () => page.evaluate(async () => {
     const out = [];
@@ -146,7 +227,7 @@ await check('library folder: saves readings, imports a dropped file, follows ano
   });
   await page.$eval('#libnote', e => { e.textContent = ''; });
   await page.$eval('#libsync', e => e.click()); // inside the closed Settings panel
-  await page.waitForFunction(() => /Synced/.test(document.getElementById('libnote').textContent));
+  await waitFor(() => /Synced/.test(document.getElementById('libnote').textContent));
   const row = await page.evaluate(async () => {
     const db = await new Promise(ok => { const r = indexedDB.open('cheepify', 1); r.onsuccess = () => ok(r.result); });
     const all = await new Promise(ok => { const r = db.transaction('readings').objectStore('readings').getAll(); r.onsuccess = () => ok(r.result); });
@@ -160,27 +241,48 @@ await check('library folder: saves readings, imports a dropped file, follows ano
   await page.$eval('[data-tog="From my phone"]', e => e.click());
   await page.waitForSelector(`[data-mv="${row.id}"]`);
   await page.evaluate(id => { const s = document.querySelector(`[data-mv="${id}"]`); s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true })); }, row.id);
-  await page.waitForFunction(async () => {
+  await waitFor(async () => {
     const lib = await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify');
     try { await lib.getDirectoryHandle('dropped-note'); return true; } catch { return false; }
-  }, { timeout: 10000 });
-});
+  }, null, 10000);
+}, IS.chromium);
 
-await check('folders: list, hold-drag to move and reorder, rename while syncing', async () => {
-  const tap = sel => page.waitForSelector(sel, { timeout: 5000 }).then(() => page.$eval(sel, e => e.click()));
+await check('folders: list, hold-drag to move and reorder, rename, complete', async () => {
+  const tap = sel => page.waitForSelector(sel, { timeout: 5000, state: 'attached' }).then(() => page.$eval(sel, e => e.click()));
+  if (!(await page.$eval('#reader', r => r.hidden))) await click('#back');
   // Tall enough that the whole library is on screen, so drags don't need scrolling.
-  await page.setViewport({ width: 900, height: 3000 });
+  if (!IS.touch) await page.setViewportSize({ width: 900, height: 3000 });
   await page.evaluate(() => scrollTo(0, 0));
   const order = () => page.$$eval('#lib li.fold', l => l.map(x => x.dataset.fold));
   const center = async sel => { const r = await (await page.$(sel)).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
   // Press, hold past the 350 ms, drag in steps, release.
-  const holdDrag = async (from, to) => {
+  const holdDrag = async (from, to, lift = 0) => {
+    await page.$eval(from, e => e.scrollIntoView({ block: 'center' }));
     const [x0, y0] = await center(from);
-    await page.mouse.move(x0, y0); await page.mouse.down();
-    await new Promise(r => setTimeout(r, 450));
-    const [x1, y1] = await center(to);
-    for (let k = 1; k <= 8; k++) await page.mouse.move(x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8);
-    await page.mouse.up();
+    let [x1, y1] = await center(to);
+    y1 -= lift;   // drop above the target's middle
+    if (IS.touch) {
+      // Synthetic touches: hold still past the 450 ms, then move in steps.
+      await page.evaluate(async ([x0, y0, x1, y1]) => {
+        const el = document.elementFromPoint(x0, y0);
+        // WebKit won't construct Touch objects from script, so plain events carry the touch lists.
+        const fire = (type, x, y) => {
+          const ev = new Event(type, { bubbles: true, cancelable: true });
+          Object.defineProperty(ev, 'touches', { value: type === 'touchend' ? [] : [{ clientX: x, clientY: y, target: el }] });
+          Object.defineProperty(ev, 'changedTouches', { value: [{ clientX: x, clientY: y, target: el }] });
+          el.dispatchEvent(ev);
+        };
+        fire('touchstart', x0, y0);
+        await new Promise(r => setTimeout(r, 550));
+        for (let k = 1; k <= 8; k++) fire('touchmove', x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8);
+        fire('touchend', x1, y1);
+      }, [x0, y0, x1, y1]);
+    } else {
+      await page.mouse.move(x0, y0); await page.mouse.down();
+      await new Promise(r => setTimeout(r, 550));
+      for (let k = 1; k <= 8; k++) await page.mouse.move(x0 + (x1 - x0) * k / 8, y0 + (y1 - y0) * k / 8);
+      await page.mouse.up();
+    }
     await new Promise(r => setTimeout(r, 450)); // taps right after a drag are swallowed on purpose
   };
   const folderOf = id => page.evaluate(async id => {
@@ -191,7 +293,7 @@ await check('folders: list, hold-drag to move and reorder, rename while syncing'
   const newFolder = async name => {
     // The library may still be settling from the previous step's sync; tap again if needed.
     for (let k = 0; k < 3 && !(await page.$('#fname')); k++) { await tap('#lib [data-new]'); await page.waitForSelector('#fname', { timeout: 1500 }).catch(() => {}); }
-    await page.waitForSelector('#fname', { timeout: 5000 }).catch(async () => { throw new Error('new folder ' + name + ': fbar=' + await page.$eval('#fbar', f => f.outerHTML) + ' lib=' + await page.$eval('#lib', f => f.innerHTML.slice(0, 600))); });
+    await page.waitForSelector('#fname', { timeout: 5000 }).catch(async err => { throw new Error(err.message.slice(0, 300) + ' | new folder ' + name + ': fbar=' + await page.$eval('#fbar', f => f.outerHTML) + ' lib=' + await page.$eval('#lib', f => f.innerHTML.slice(0, 600))); });
     await page.type('#fname', name);
     await tap('#fok');
     await page.waitForSelector(`#lib li.fold[data-fold="${name}"]`);
@@ -202,13 +304,14 @@ await check('folders: list, hold-drag to move and reorder, rename while syncing'
   // A reading from Unfiled (open by default) dragged onto Course A's header.
   const id = await page.$eval('#lib li.fold[data-fold=""] li.r', r => r.dataset.r);
   await holdDrag(`#lib li.r[data-r="${id}"] .open .t`, '#lib li.fold[data-fold="Course A"] .fhead .fn');
-  await page.waitForFunction(id => document.querySelector(`#lib li.fold[data-fold="Course A"] li.r[data-r="${id}"]`), { timeout: 5000 }, id)
+  await waitFor(id => document.querySelector(`#lib li.fold[data-fold="Course A"] li.r[data-r="${id}"]`), id, 5000)
     .catch(async () => { throw new Error('reading drag: ' + await page.$eval('#lib', l => [...l.querySelectorAll('li.fold')].map(f => f.dataset.fold + ':' + f.querySelectorAll('li.r').length).join(' '))); });
   assert.equal(await folderOf(id), 'Course A');
   assert.equal(await page.$eval('#reader', r => r.hidden), true, 'the drag opened the reading');
   // Course Z dragged above Course A.
-  await holdDrag('#lib li.fold[data-fold="Course Z"] .fhead .fn', '#lib li.fold[data-fold="Course A"] .fhead .fn');
-  await page.waitForFunction(() => { const o = [...document.querySelectorAll('#lib li.fold')].map(x => x.dataset.fold); return o.indexOf('Course Z') < o.indexOf('Course A'); });
+  await holdDrag('#lib li.fold[data-fold="Course Z"] .fhead .fn', '#lib li.fold[data-fold="Course A"] .fhead', 15);
+  await waitFor(() => { const o = [...document.querySelectorAll('#lib li.fold')].map(x => x.dataset.fold); return o.indexOf('Course Z') < o.indexOf('Course A'); }, null, 5000)
+    .catch(async () => { throw new Error('folder reorder: ' + JSON.stringify(await order())); });
   const kvFolders = await page.evaluate(async () => {
     const db = await new Promise(ok => { const r = indexedDB.open('cheepify', 1); r.onsuccess = () => ok(r.result); });
     const r = await new Promise(ok => { const q = db.transaction('kv').objectStore('kv').get('folders'); q.onsuccess = () => ok(q.result); });
@@ -230,9 +333,10 @@ await check('folders: list, hold-drag to move and reorder, rename while syncing'
   assert.equal(await page.$('#lib li.fold[data-fold="Course A"]'), null);
   assert.equal(await folderOf(id), 'Course B');
   // On disk after a sync: the reading is in Course B, and Course A's directory is gone.
+  if (IS.chromium) {
   await page.$eval('#libnote', e => { e.textContent = ''; });
   await page.$eval('#libsync', e => e.click());
-  await page.waitForFunction(() => /Synced/.test(document.getElementById('libnote').textContent));
+  await waitFor(() => /Synced/.test(document.getElementById('libnote').textContent));
   const dirs = await page.evaluate(async () => {
     const lib = await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify');
     const out = [];
@@ -241,25 +345,29 @@ await check('folders: list, hold-drag to move and reorder, rename while syncing'
   });
   assert.ok(dirs.some(d => d.startsWith('Course B/')), JSON.stringify(dirs));
   assert.ok(!dirs.some(d => d.startsWith('Course A')), JSON.stringify(dirs));
+  }
   // Mark the reading complete: it disappears until Show completed is on.
   await tap(`#lib [data-done="${id}"]`);
-  await page.waitForFunction(id => !document.querySelector(`#lib li.r[data-r="${id}"]`), {}, id);
+  await waitFor(id => !document.querySelector(`#lib li.r[data-r="${id}"]`), id);
   assert.match(await page.$eval('#showdonel', e => e.textContent), /Show completed \(1\)/);
   await page.$eval('#showdone', c => { c.checked = true; c.dispatchEvent(new Event('change')); });
   await page.waitForSelector(`#lib li.r.done[data-r="${id}"]`);
   await tap(`#lib [data-done="${id}"]`);
-  await page.waitForFunction(id => document.querySelector(`#lib li.r[data-r="${id}"]:not(.done)`), {}, id);
+  await waitFor(id => document.querySelector(`#lib li.r[data-r="${id}"]:not(.done)`), id);
   await page.$eval('#showdone', c => { c.checked = false; c.dispatchEvent(new Event('change')); });
   // Delete Course Z (two taps): it goes, nothing else changes.
   await tap('#lib [data-fdel="Course Z"]');
   await tap('#lib [data-fdel="Course Z"]');
-  await page.waitForFunction(() => !document.querySelector('#lib li.fold[data-fold="Course Z"]'));
+  await waitFor(() => !document.querySelector('#lib li.fold[data-fold="Course Z"]'));
   assert.ok(await page.$('#lib li.fold[data-fold="Course B"]'));
 });
 
 await check('no page errors', async () => { assert.deepEqual(errors, []); });
 
-await b.close();
+  await b.close();
+  if (failed) console.log(`${failed} check(s) failed in ${label}`);
+  failedTotal += failed;
+}
 server.close();
-if (failed) { console.log(`\n${failed} check(s) failed`); process.exit(1); }
+if (failedTotal) { console.log(`\n${failedTotal} check(s) failed`); process.exit(1); }
 console.log('\nall page checks passed');

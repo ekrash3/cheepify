@@ -80,7 +80,8 @@ test('including a block shifts later sentences, skips, outline and chapters', ()
   assert.equal(out.shift(1), 1);   // before the table
   assert.equal(out.shift(2), 5);   // "Body one." moved past the 3 new sentences
   assert.deepEqual(out.skips.map(s => [s.kind, s.at]), [['caption', 6]]);
-  assert.equal(out.outline.find(o => o.title === 'Section').sentence, 2);
+  // The table came before the heading in the source, so the section still starts at "Body one."
+  assert.equal(out.outline.find(o => o.title === 'Section').sentence, 5);
 });
 
 test('several blocks at once, including two at the same place, keep their order', () => {
@@ -96,4 +97,23 @@ test('a run of bibliography entries late in a page is a references section', () 
   const r = read([...body, ...refs]);
   assert.equal(r.n, 8);
   assert.deepEqual(r.skips.map(s => s.kind), ['references']);
+});
+
+test('excludeSentences: skipped sentences become a block that includeSkips puts back', async () => {
+  const { excludeSentences, includeSkips, likeSentences } = await import('../app/js/text.js');
+  const r = { paras: [['Page 1 of 9', 'Alpha one.', 'Alpha two.'], ['Page 2 of 9', 'Beta one.']], skips: [{ at: 4, kind: 'footnote', text: 'A note.' }], outline: [{ title: 'B', level: 1, sentence: 4 }], chapters: [4] };
+  const like = likeSentences(r.paras.flat(), 0);
+  assert.deepEqual(like, [0, 3]);
+  const x = excludeSentences(r, like);
+  assert.deepEqual(x.paras, [['Alpha one.', 'Alpha two.'], ['Beta one.']]);
+  assert.equal(x.n, 3);
+  assert.deepEqual(x.skips.filter(s => s.kind === 'manual').map(s => [s.at, s.text]), [[0, 'Page 1 of 9'], [2, 'Page 2 of 9']]);
+  assert.equal(x.skips.find(s => s.kind === 'footnote').at, 2);
+  assert.deepEqual(x.outline, [{ title: 'B', level: 1, sentence: 2 }]);
+  assert.deepEqual(x.chapters, [2]);
+  assert.equal(x.shift(4), 2); assert.equal(x.shift(0), 0); assert.equal(x.shift(1), 0);
+  const back = includeSkips({ paras: x.paras, skips: x.skips, outline: x.outline, chapters: x.chapters }, x.skips.map((s, k) => s.kind === 'manual' ? k : -1).filter(k => k >= 0));
+  assert.deepEqual(back.paras.flat(), r.paras.flat());
+  assert.deepEqual(back.chapters, [4], 'the chapter still starts at its heading');
+  assert.equal(back.outline[0].sentence, 4);
 });

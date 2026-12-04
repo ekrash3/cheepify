@@ -106,6 +106,11 @@ article span.press{background:light-dark(#fff3a8,#5a4d00)}
 .nl .q{display:block;width:100%;text-align:start;background:none;border:0;padding:4px 0;color:var(--mute);font:italic 15px/1.45 Literata,Georgia,serif}
 .nl .q b{font:700 13px "Atkinson Hyperlegible",sans-serif;font-style:normal;color:var(--ink);margin-right:6px}
 .nl .tx{white-space:pre-wrap;margin:4px 0;overflow-wrap:anywhere}
+.menu{display:grid;gap:8px;margin:8px 0}
+.menu .ghost{text-align:start;border-radius:12px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* Touch screens: a long press opens Cheepify's menu, not the system's text selection. */
+@media (hover:none){#art{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}
 .sheet{position:fixed;inset:0;background:#0007;display:flex;align-items:flex-end;justify-content:center;z-index:10}
 .sin{width:100%;max-width:680px;background:var(--bg);border-radius:18px 18px 0 0;padding:18px max(4vw,16px) calc(18px + env(safe-area-inset-bottom));max-height:90vh;overflow:auto}
 .sin h3{margin:0 0 6px;font:600 20px/1.2 Literata,Georgia,serif}

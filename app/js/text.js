@@ -10,7 +10,7 @@ export const isSkip = p => !!p && typeof p === 'object' && 'skip' in p;
 export const INL = '';
 // The Cleanup option that controls each kind.
 export const SKIP_OPTION = { cite: 'cite', footnum: 'foot', footnote: 'fnotes', caption: 'caps', figure: 'caps', table: 'tables', linenum: 'linenums', equation: 'math', header: 'head', margin: 'head', references: 'refs' };
-export const SKIP_LABEL = { cite: 'citation', footnum: 'footnote number', footnote: 'footnote', caption: 'caption', figure: 'figure text', table: 'table', linenum: 'line numbers', equation: 'equation', header: 'header or footer', margin: 'margin text', references: 'references' };
+export const SKIP_LABEL = { manual: 'text you skipped', cite: 'citation', footnum: 'footnote number', footnote: 'footnote', caption: 'caption', figure: 'figure text', table: 'table', linenum: 'line numbers', equation: 'equation', header: 'header or footer', margin: 'margin text', references: 'references' };
 const skipOn = (kind, o) => o[SKIP_OPTION[kind] || kind] !== false;
 
 // Cleans one paragraph. Inline skips go into `inl` (in order) and leave an INL placeholder.
@@ -318,8 +318,9 @@ export function includeSkips(r, keys) {
       if (o.at > at || (o.at === at && (o.off != null || o.k > it.k))) o.at += m;
     }
     skips = skips.filter(o => o !== it);
-    outline.forEach(o => { if (o.sentence > at) o.sentence += m; });
-    chapters = chapters.map(c => c > at ? c + m : c);
+    // A heading at `at` moves with its sentence: the text goes in front of it, not into it.
+    outline.forEach(o => { if (o.sentence >= at) o.sentence += m; });
+    chapters = chapters.map(c => c >= at ? c + m : c);
     shifts.push(x => x >= at ? x + m : x);
   }
   const flat = paras.flat();
@@ -330,4 +331,45 @@ export function includeSkips(r, keys) {
     words: flat.join(' ').split(/\s+/).filter(Boolean).length,
     shift: i => shifts.reduce((x, f) => f(x), i),
   };
+}
+
+// The reverse of includeSkips: turn sentences into skipped text (the long-press menu's "Skip this"
+// and "Skip all like this"). Each run of skipped sentences becomes one block before the sentence
+// that follows it, so tapping it puts the text back. Positions shift down to match.
+export function excludeSentences(r, idxs, kind = 'manual') {
+  const drop = new Set(idxs);
+  const flatOld = r.paras.flat();
+  if (!drop.size || drop.size >= flatOld.length) return null;
+  // Old index -> new index (a dropped sentence maps to the next kept one).
+  const map = [];
+  let n = 0;
+  for (let i = 0; i < flatOld.length; i++) { map[i] = n; if (!drop.has(i)) n++; }
+  map[flatOld.length] = n;
+  const shift = i => map[Math.max(0, Math.min(i, flatOld.length))] ?? n;
+  const paras = [], added = [];
+  let i = 0, run = null;
+  for (const p of r.paras) {
+    const keep = [];
+    for (const s of p) {
+      if (drop.has(i)) { if (!run) { run = { at: map[i], kind, text: s }; added.push(run); } else run.text += ' ' + s; }
+      else { run = null; keep.push(s); }
+      i++;
+    }
+    if (keep.length) paras.push(keep);
+    if (run) run.text += '\n';   // a paragraph break inside a skipped run
+  }
+  added.forEach(x => { x.text = x.text.replace(/\s*\n\s*$/, '').trim(); });
+  const skips = [...r.skips.map(s => ({ ...s, at: shift(s.at) })), ...added].sort((a, b) => a.at - b.at || (a.off == null) - (b.off == null));
+  const outline = (r.outline || []).filter(o => !drop.has(o.sentence)).map(o => ({ ...o, sentence: shift(o.sentence) }));
+  const chapters = [...new Set((r.chapters || []).map(shift))].filter(c => c < n);
+  const flat = paras.flat();
+  return { paras, skips, outline, chapters, n: flat.length, words: flat.join(' ').split(/\s+/).filter(Boolean).length, shift: x => Math.min(shift(x), Math.max(0, n - 1)) };
+}
+
+// Sentences that look the same as sentence i: equal once numbers and spacing are ignored
+// (running headers, "Page 3 of 40", repeated labels).
+export function likeSentences(flat, i) {
+  const key = t => t.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim();
+  const k = key(flat[i]);
+  return flat.map((t, j) => key(t) === k ? j : -1).filter(j => j >= 0);
 }

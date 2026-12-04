@@ -1,4 +1,4 @@
-import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure, inferOutline, outlineAt, includeSkips, SKIP_LABEL } from './text.js';
+import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure, inferOutline, outlineAt, includeSkips, excludeSentences, likeSentences, SKIP_LABEL } from './text.js';
 import { readFile, readPage, loadScript } from './importers.js';
 import { speakable } from './speak.js';
 import * as store from './store.js';
@@ -355,9 +355,17 @@ $('skall').onclick = () => { const kind = skips[skipAt] && skips[skipAt].kind; c
 // player's sentence list all move to match.
 async function includeKeys(keys) {
   if (!doc || !keys.length) return;
+  return applyText(includeSkips({ paras: docParas, skips, outline, chapters: doc.chapters || [] }, keys));
+}
+// Skip sentences for good (long-press menu): they become dimmed skipped text you can tap back in.
+async function excludeIdx(idxs) {
+  if (!doc || !idxs.length) return;
+  const r = excludeSentences({ paras: docParas, skips, outline, chapters: doc.chapters || [] }, idxs);
+  if (r) return applyText(r);
+}
+async function applyText(r) {
   const was = playing;
   if (playing) pause();
-  const r = includeSkips({ paras: docParas, skips, outline, chapters: doc.chapters || [] }, keys);
   const id = doc.id, pos = r.shift(cur);
   try {
     await store.saveText(id, r.paras, r.skips);
@@ -858,15 +866,48 @@ $('art').addEventListener('click', e => {
   jump(i);
 });
 $('art').addEventListener('dblclick', e => e.preventDefault());
-let lp = null;
-$('art').addEventListener('touchstart', e => { const s = e.target.closest('span[data-i]'); if (!s) return; lp = { s, t: Date.now(), timer: setTimeout(() => s.classList.add('press'), 450) }; }, { passive: true });
-$('art').addEventListener('touchmove', () => { if (lp) { clearTimeout(lp.timer); lp.s.classList.remove('press'); lp = null; } }, { passive: true });
+// Long press (touch) or right-click: a small menu for that sentence (#13).
+let lp = null, pmAt = -1;
+$('art').addEventListener('touchstart', e => {
+  const s = e.target.closest('span[data-i]'); if (!s || e.touches.length !== 1) return;
+  const t = e.touches[0];
+  lp = { s, x: t.clientX, y: t.clientY, opened: false, timer: setTimeout(() => { s.classList.add('press'); lp.opened = true; noClick = Date.now() + 700; openMenu(+s.dataset.i); }, 500) };
+}, { passive: true });
+$('art').addEventListener('touchmove', e => {
+  if (!lp || lp.opened) return;
+  const t = e.touches[0];
+  if (Math.hypot(t.clientX - lp.x, t.clientY - lp.y) > 10) { clearTimeout(lp.timer); lp = null; }
+}, { passive: true });
 $('art').addEventListener('touchend', e => {
   if (!lp) return;
-  const { s, t, timer } = lp; clearTimeout(timer); s.classList.remove('press'); lp = null;
-  if (Date.now() - t >= 450) { e.preventDefault(); noClick = Date.now() + 600; openNote(+s.dataset.i, true); }
+  clearTimeout(lp.timer); lp.s.classList.remove('press');
+  if (lp.opened) e.preventDefault();
+  lp = null;
 });
-$('art').addEventListener('contextmenu', e => { const s = e.target.closest('span[data-i]'); if (!s) return; e.preventDefault(); if (Date.now() < noClick) return; openNote(+s.dataset.i, true); });
+$('art').addEventListener('contextmenu', e => { const s = e.target.closest('span[data-i]'); if (!s) return; e.preventDefault(); if (Date.now() < noClick) return; openMenu(+s.dataset.i); });
+function openMenu(i) {
+  if (!doc) return;
+  pmAt = i;
+  const like = likeSentences(S, i).length;
+  $('pmtext').textContent = S[i];
+  $('pmskipall').hidden = like < 2;
+  $('pmskipall').textContent = `Skip all like this (${like})`;
+  $('pmcopy').textContent = 'Copy text';
+  $('pmenu').hidden = false;
+  $('pmnote').focus();
+}
+// Closing the menu ends the long press, so the reader takes taps again straight away.
+const closeMenu = () => { $('pmenu').hidden = true; noClick = 0; spans.forEach(s => s.classList.remove('press')); };
+$('pmcancel').onclick = closeMenu;
+$('pmenu').addEventListener('click', e => { if (e.target.id === 'pmenu') closeMenu(); });
+$('pmnote').onclick = () => { closeMenu(); openNote(pmAt, false); };
+$('pmplay').onclick = () => { closeMenu(); if (cur !== pmAt) jump(pmAt); if (!playing) play(); };
+$('pmcopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(S[pmAt]); $('pmcopy').textContent = 'Copied'; setTimeout(closeMenu, 500); }
+  catch { $('pmcopy').textContent = "Couldn't copy"; }
+};
+$('pmskip').onclick = () => { closeMenu(); excludeIdx([pmAt]); };
+$('pmskipall').onclick = () => { closeMenu(); excludeIdx(likeSentences(S, pmAt)); };
 
 function notesMd() {
   return `# Notes: ${doc.title}\n\n` + notes.map(n => `## ${pctAt(n.at)}% (sentence ${n.at + 1})\n\n> ${n.quote}\n\n${n.text}\n\n_${new Date(n.created).toLocaleString()}_\n`).join('\n');
@@ -918,6 +959,8 @@ $('tocsheet').addEventListener('click', e => {
   jump(outline[+b.dataset.k].sentence);
 });
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('pmenu').hidden) { closeMenu(); return; }
+  if (e.key === 'Escape' && !$('skipsheet').hidden) { closeSkip(); return; }
   if (e.key === 'Escape' && !$('sleepsheet').hidden) { $('sleepsheet').hidden = true; return; }
   if (e.key === 'Escape' && !$('tocsheet').hidden) { $('tocsheet').hidden = true; return; }
   if (e.key === 'Escape' && !$('expsheet').hidden && !exporting) { $('expsheet').hidden = true; return; }
