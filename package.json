@@ -17,6 +17,7 @@
     "a11y": "node scripts/a11y.mjs",
     "perf": "node scripts/perf.mjs",
     "screenshots": "node scripts/screenshots.mjs",
+    "check:ext": "node scripts/check-extension.mjs",
     "corpus": "node scripts/corpus.mjs"
   },
   "devDependencies": {
