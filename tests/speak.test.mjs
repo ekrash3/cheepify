@@ -100,3 +100,10 @@ test('pronunciation list: whole words, any case, before normalization', async ()
   assert.equal(speakable(applyPronunciations('Bourdieu wrote in 1979.', list)), 'boor-DYUH wrote in nineteen seventy-nine.');
   assert.equal(applyPronunciations('unchanged', []), 'unchanged');
 });
+
+test('editors\' markup in a manuscript is not read', () => {
+  assert.equal(sp('Tsay [body] The conventional playbook'), 'Tsay The conventional playbook');
+  assert.equal(sp('[Figure Title] The 3 Pillars'), 'The three Pillars');
+  assert.equal(sp('[Sidebar:] A checklist'), 'A checklist');
+  assert.equal(sp('See [Smith] here.'), 'See [Smith] here.');
+});

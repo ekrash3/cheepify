@@ -117,3 +117,9 @@ test('excludeSentences: skipped sentences become a block that includeSkips puts 
   assert.deepEqual(back.chapters, [4], 'the chapter still starts at its heading');
   assert.equal(back.outline[0].sentence, 4);
 });
+
+test('the inferred outline leaves out table titles and table cells', async () => {
+  const { inferOutline } = await import('../app/js/text.js');
+  const o = inferOutline([['Defining the Objectives'], ['Body text here.', 'More body.'], ['Table 2: Five Dimensions of Quality'], ['1'], ['Measurements'], ['More body.']]);
+  assert.deepEqual(o.map(x => x.title), ['Defining the Objectives', 'Measurements']);
+});

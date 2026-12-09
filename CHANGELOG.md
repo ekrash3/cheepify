@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1 (2026-12-09)
+
+**Cleaner outlines, steadier library and notebook**
+- Case studies: once the exhibits start at the end, every exhibit page is skipped, even ones with long notes, so exhibit titles no longer show up as chapters. A logo word that repeats as a running header (like "Columbia") isn't read on the first page.
+- The outline leaves out table and figure titles ("Table 2: ...") and table cells that are just numbers.
+- Editors' tags left in a manuscript ("[body]", "[Figure Title]", "[Sidebar:]") aren't read aloud.
+- The library and Notebook no longer redraw with old data when several saves land at once (a deleted note could reappear until the next change).
+
 ## 1.2.0 (2026-12-09)
 
 **Scanned PDFs read like the article**

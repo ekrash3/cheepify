@@ -240,7 +240,9 @@ export function inferOutline(paras, chapters = []) {
   for (const p of paras) {
     const t = p[0] || '';
     const chap = p.length === 1 && t.split(/\s+/).length <= 14 && (NUMBERED_CHAPTER.test(t) || (isHeading(p) && CHAPTER_WORD.test(t)));
-    if (chap || isHeading(p)) cands.push({ title: t.replace(/[.:]$/, ''), chap, sentence: i });
+    // A table or figure title, a table cell ("1", "Quality") or a run-in label isn't a section.
+    const notHead = /^(table|figure|fig\.|exhibit|chart)\s*\d+[a-z]?\b/i.test(t) || !/\p{L}{2}/u.test(t);
+    if (!notHead && (chap || isHeading(p))) cands.push({ title: t.replace(/[.:]$/, ''), chap, sentence: i });
     i += p.length;
   }
   // Lots of "headings" means lists or verse, not structure: keep only the chapter lines.

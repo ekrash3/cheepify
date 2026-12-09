@@ -132,6 +132,8 @@ export function applyPronunciations(t, list) {
 export function speakable(t) {
   if (!t) return t;
   let s = String(t);
+  // Editors' markup left in a manuscript: "[body]", "[Figure Title]", "[Sidebar:]", "[Subhead]".
+  s = s.replace(/\[(?:body|body text|text|head|headline|subhead|sub-?head(?:ing)?|dek|byline|sidebar|figure(?: title| caption)?|caption|pull ?quote|callout|box)\s*:?\]\s*/gi, '');
   for (const [re, w] of ABBR) s = s.replace(re, w);
 
   // Dates: "July 15, 2014", "15 July 2014", "4/15/2004", "2014-12-31".

@@ -45,11 +45,22 @@ let library = null, libName = '', libBusy = false, libLast = 0;
 // The pronunciation list (#7): applied to what every voice says.
 let pron = [];
 const spk = s => speakable(applyPronunciations(s, pron));
-async function refresh() {
+// Refreshes overlap (several saves in a row): an older one finishing last must not draw old data,
+// so a refresh that was overtaken waits for the newest one instead.
+let refreshGen = 0, latestRefresh = null;
+function refresh() {
+  const p = doRefresh(++refreshGen);
+  latestRefresh = p;
+  return p.then(done => done ? undefined : latestRefresh);
+}
+async function doRefresh(gen) {
+  const got = await Promise.all([store.listReadings(), store.getFolders(), store.getKV('pron', [])]);
+  if (gen !== refreshGen) return false;
   let p;
-  [lib, folders, p] = await Promise.all([store.listReadings(), store.getFolders(), store.getKV('pron', [])]);
+  [lib, folders, p] = got;
   if (JSON.stringify(p) !== JSON.stringify(pron)) { pron = p; respeak(); renderPron(); }
   renderLib();
+  return true;
 }
 store.onChange(() => { refresh(); if (doc) loadNotes(); if (!$('nb').hidden) renderNotebook(); });
 
@@ -1516,9 +1527,14 @@ async function openNotebook() {
 }
 function closeNotebook() { $('nb').hidden = true; nbEdit = null; showLibrary(true); }
 const nbFilter = () => { const v = $('nbf').value; return v === '\u0001' ? null : v; };
+let nbGen = 0;
 async function renderNotebook() {
   if (nbEdit) return;   // don't redraw under someone typing
-  nbAll = await store.allNotes();
+  // Renders overlap (a tap, then a save's change event): only the newest one draws.
+  const gen = ++nbGen;
+  const all = await store.allNotes();
+  if (gen !== nbGen || nbEdit) return;
+  nbAll = all;
   const keep = $('nbf').value || '\u0001';
   const withNotes = new Set(nbAll.map(n => n.readingId));
   $('nbf').innerHTML = `<option value="\u0001">All folders</option>` + folders.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('')

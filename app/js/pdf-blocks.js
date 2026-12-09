@@ -200,6 +200,10 @@ export function labelBlocks(pages, stats) {
     if (i >= n * 0.6 && (t.match(CONTACT) || []).length >= 4 && bodyWords(bs) < 400) return 'back';
     return '';
   });
+  // Case studies put their exhibits together at the end: once an exhibit page starts that run,
+  // every later page with an "Exhibit N" title is an exhibit too, even one with long notes.
+  const firstEx = pageKind.findIndex((k, i) => k === 'exhibit' && i >= n * 0.5);
+  if (firstEx >= 0) for (let i = firstEx + 1; i < n; i++) if (!pageKind[i] && pages[i].some(B => /^(exhibit|figure|table)\s*[\dIl|]+\b/i.test(B.lines[0].s))) pageKind[i] = 'exhibit';
   // Once the back matter starts, the pages after it are back matter too.
   for (let i = 1; i < n; i++) if (pageKind[i - 1] === 'back' && !pageKind[i]) pageKind[i] = 'back';
   // The cover: the first page, when the next pages are front matter or a summary and it has no body.
@@ -212,6 +216,8 @@ export function labelBlocks(pages, stats) {
       const t = B.text, first = B.lines[0].s;
       if (pk === 'front') { B.label = 'front matter'; continue; }
       // Running headers, footers and page numbers.
+      // A running header word (a logo, the case name) also shows up away from the edge on page one.
+      if (B.nTok <= 2 && B.lines.length === 1 && edgeCount.get(norm(t)) >= 3 && !/[.!?\d]$/.test(t.trim()) && !/\d/.test(t)) { B.label = 'header/footer'; continue; }
       if (B.edge && ((edgeCount.get(norm(t)) >= 3 && B.medH < bh * 1.4) || /^(page\s*)?\d{1,4}$/i.test(t.trim()) || (B.nTok <= 8 && B.medH <= bh + 0.5 && !/[.!?]$/.test(t.trim()) && !bodyCols(B)))) { B.label = 'header/footer'; continue; }
       if (pk === 'back') { B.label = 'back matter'; continue; }
       if (pk === 'summary') { B.label = 'summary'; continue; }

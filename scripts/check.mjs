@@ -281,8 +281,10 @@ await check('notebook: grouped notes, search, edit, delete, jump, export', async
   assert.match(md, /^# Cheepify notebook/);
   assert.match(md, /### Parity[\s\S]*opening thought, revised[\s\S]*remember the third/);
   // Delete (two taps).
+  // As a person does it: tap Delete, see "Sure?", tap that.
   await page.$$eval('#nblist [data-nbd]', b => b[1].click());
-  await page.$$eval('#nblist [data-nbd]', b => b[1].click());
+  await waitFor(() => [...document.querySelectorAll('#nblist [data-nbd]')].some(b => b.textContent === 'Sure?'));
+  await page.$$eval('#nblist [data-nbd]', b => b.find(x => x.textContent === 'Sure?').click());
   await waitFor(() => document.querySelectorAll('#nblist li[data-n]').length === 1);
   // Tap a note: the reading opens at that sentence.
   await click('#nblist [data-nbj]');
@@ -605,7 +607,7 @@ await check('voices: phones start on a device voice; a silent voice hands over i
     await c.addInitScript(p => {
       window.__spoken = [];
       try { if (!localStorage.getItem('cheepify.prefs')) localStorage.setItem('cheepify.prefs', JSON.stringify(p)); } catch {}
-      if (window.SpeechSynthesis) SpeechSynthesis.prototype.speak = function (u) { window.__spoken.push(u.text); setTimeout(() => u.onstart && u.onstart(), 5); setTimeout(() => u.onend && u.onend(), 30); };
+      if (window.SpeechSynthesis) SpeechSynthesis.prototype.speak = function (u) { window.__spoken.push(u.text); setTimeout(() => u.onstart && u.onstart(), 5); setTimeout(() => u.onend && u.onend(), 1500); };
     }, prefs);
     await q.goto(APP);
     await q.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => {});
