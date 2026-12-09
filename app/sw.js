@@ -2,7 +2,7 @@
 const VERSION = 'cheepify-v25';
 const FILES = [
   './', 'index.html', 'privacy.html', 'styles.css', 'manifest.webmanifest',
-  'js/main.js', 'js/text.js', 'js/importers.js', 'js/pdf-layout.js', 'js/speak.js', 'js/store.js', 'js/library.js', 'js/library-fs.js', 'js/notebook.js', 'js/locked.js', 'js/sample.js', 'js/speech.js', 'js/kokoro-worker.js',
+  'js/main.js', 'js/text.js', 'js/importers.js', 'js/pdf-layout.js', 'js/pdf-blocks.js', 'js/ocr-fix.js', 'data/words.bin', 'js/speak.js', 'js/store.js', 'js/library.js', 'js/library-fs.js', 'js/notebook.js', 'js/locked.js', 'js/sample.js', 'js/speech.js', 'js/kokoro-worker.js',
   'vendor/pdf.min.js', 'vendor/pdf.worker.min.js', 'vendor/mammoth.browser.min.js', 'vendor/jszip.min.js', 'vendor/lame.min.js',
   'icons/icon-32.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];

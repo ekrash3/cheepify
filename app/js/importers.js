@@ -3,6 +3,7 @@
 import { textToParas, htmlParas, finishParas, CHAPTER, head, skip } from './text.js';
 import { fromPdfItem, layoutPage, classifyLines, fragments, stripLineNumbers } from './pdf-layout.js';
 import { blockLayout, isOcrText } from './pdf-blocks.js';
+import { ocrCleanup, loadWords } from './ocr-fix.js';
 
 const loaded = {};
 export function loadScript(name) {
@@ -97,7 +98,7 @@ async function readPdf(file, o, status) {
   // Rebuild paragraphs from line spacing and short last lines. Heading lines stand alone.
   // Skipped lines become skip blocks; one that interrupts a paragraph (a footnote at the foot of
   // a column, a figure mid-paragraph) waits until that paragraph ends.
-  const paras = [];
+  let paras = [];
   let buf = '', pend = [], grp = null;
   const ended = () => /[.?!"”]$/.test(buf.trim());
   const push = () => { if (buf.trim()) paras.push(buf.trim()); buf = ''; if (pend.length) { paras.push(...pend); pend = []; } };
@@ -109,7 +110,7 @@ async function readPdf(file, o, status) {
   const add = s => {
     s = s.trim();
     if (!buf) { buf = s; return; }
-    if (/[a-z]-$/.test(buf) && /^[a-z]/.test(s)) buf = buf.slice(0, -1) + s; else buf += ' ' + s;
+    if (/[a-z]-$/.test(buf) && /^[a-z]/.test(s)) buf = blocks ? buf + '\u2060' + s : buf.slice(0, -1) + s; else buf += ' ' + s;
   };
   pages.forEach((l, pi) => {
     emit(skip('margin', extras[pi].margin));
@@ -148,6 +149,8 @@ async function readPdf(file, o, status) {
   });
   push();
   flushAsides();
+  // A scan: fix what OCR misread (ocr-fix.js), and decide the line-end hyphens marked above.
+  if (blocks) { status('Cleaning up the scan…'); paras = ocrCleanup(paras, await loadWords()); }
   let title = '';
   try { const m = await within(pdf.getMetadata(), 2000); if (m !== LATE) title = (m.info && m.info.Title || '').trim(); } catch {}
   return { paras, note, title };

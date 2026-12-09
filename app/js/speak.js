@@ -168,6 +168,8 @@ export function speakable(t) {
   // Section and version numbers: "2.1.1", "1.13.8".
   s = s.replace(/(?<![\d.])\b\d+(?:\.\d+){2,}\b(?!\.\d)/g, m => m.split('.').map(g => cardinal(+g)).join(' point '));
 
+  // Reprint, order, product and case numbers are codes, not amounts: digit by digit.
+  s = s.replace(/\b(reprint|order|product|item|case|catalog|catalogue|stock|part|ISBN|No\.|Nos?\.|#)(\s*(?:no\.|number|#)?\s*)(\d{4,})\b/gi, (m, w, mid, n) => (w === '#' ? 'number ' : w) + mid.replace('#', 'number ') + n.split('').map(d => ONES[+d]).join(' '));
   // Codes and phone numbers (three or more hyphenated groups, 7+ digits): digit by digit.
   s = s.replace(/\b\d+(?:[-–]\d+){2,}\b/g, m => m.replace(/\D/g, '').length >= 7 ? m.split(/[-–]/).map(g => g.split('').map(d => ONES[+d]).join(' ')).join(', ') : m);
 
