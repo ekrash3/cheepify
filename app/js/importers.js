@@ -23,12 +23,9 @@ const STUCK = () => new Error('The PDF stopped responding (the browser may be sh
 // How long chapter-finding may take before the reading opens without chapters.
 export const CHAPTER_MS = 4000;
 
-async function readPdf(file, o, status) {
-  status('Opening PDF…');
-  await loadScript('pdf.min.js');
-  const lib = globalThis.pdfjsLib;
-  lib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
-  const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+// Every page's lines in reading order, with `kind` set on the ones to skip, plus each page's
+// margin text and size. Shared by readPdf and the corpus review tool (scripts/review.mjs).
+export async function pdfPages(pdf, status = () => {}) {
   const pages = [], extras = [];
   for (let n = 1; n <= pdf.numPages; n++) {
     status(`Reading page ${n} of ${pdf.numPages}…`);
@@ -39,7 +36,7 @@ async function readPdf(file, o, status) {
     const items = tc.items.filter(it => 'str' in it).map(it => fromPdfItem(it, tc.styles));
     const { lines, margin, linenums } = layoutPage(items, { width: page.view[2] - page.view[0] });
     pages.push(lines);
-    extras.push({ margin, linenums });
+    extras.push({ margin, linenums, view: page.view });
   }
   if (!pages.some(l => l.length)) throw new Error('This PDF has no text layer (it looks like a scan). Run it through OCR first.');
 
@@ -60,6 +57,17 @@ async function readPdf(file, o, status) {
   }));
   // Footnotes, captions, tables, equations and figure text.
   classifyLines(pages);
+
+  return { pages, extras };
+}
+
+async function readPdf(file, o, status) {
+  status('Opening PDF…');
+  await loadScript('pdf.min.js');
+  const lib = globalThis.pdfjsLib;
+  lib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
+  const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const { pages, extras } = await pdfPages(pdf, status);
 
   // Headings: the PDF's own outline (bookmarks) when it has one, otherwise lines set larger than the body.
   // Never blocks opening: the bookmarks get CHAPTER_MS, then the reading opens with font-size
@@ -134,7 +142,7 @@ const normTitle = x => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 // The PDF's bookmarks, mapped to the line where each starts (by title on that page, else by the
 // destination's height, else the top of the page). Returns false when there are none.
-async function pdfOutlineMarks(pdf, pages, marked = []) {
+export async function pdfOutlineMarks(pdf, pages, marked = []) {
   let outline = null;
   try { outline = await pdf.getOutline(); } catch {}
   if (!outline || !outline.length) return false;
@@ -168,7 +176,7 @@ async function pdfOutlineMarks(pdf, pages, marked = []) {
 }
 
 // No bookmarks: lines in a larger font than the body text are headings (the largest size is level 1).
-function fontSizeMarks(pages) {
+export function fontSizeMarks(pages) {
   const key = h => Math.round(h * 2) / 2;
   const chars = new Map();
   let total = 0;

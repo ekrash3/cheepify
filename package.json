@@ -18,7 +18,8 @@
     "perf": "node scripts/perf.mjs",
     "screenshots": "node scripts/screenshots.mjs",
     "check:ext": "node scripts/check-extension.mjs",
-    "corpus": "node scripts/corpus.mjs"
+    "corpus": "node scripts/corpus.mjs",
+    "review": "node scripts/review.mjs"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.0.0",

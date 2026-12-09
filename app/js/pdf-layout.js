@@ -303,3 +303,26 @@ export function stripLineNumbers(items) {
   const drop = new Set(nums);
   return { items: items.filter(i => !drop.has(i)), text: byY.join(' ') };
 }
+
+// ---------- Blocks (the corpus review tool; the block-based reader builds on this) ----------
+// Lines in reading order -> blocks: runs of lines in one column with the same kind and line
+// height and no wide gap. Each block gets a label from its lines (body, heading, header/footer,
+// figure, caption, table, footnote, equation) and a bounding box in PDF units.
+const KIND_LABEL = { header: 'header/footer', figure: 'figure', caption: 'caption', table: 'table', footnote: 'footnote', equation: 'equation' };
+export function groupBlocks(lines) {
+  const out = [];
+  let b = null;
+  for (const x of lines) {
+    const label = x.marks ? 'heading' : KIND_LABEL[x.kind] || 'body';
+    const last = b && b.lines[b.lines.length - 1];
+    const same = b && b.label === label && label !== 'heading' && !x.top && (x.col || 0) === (b.col || 0)
+      && Math.abs(x.h - last.h) <= Math.max(last.h, x.h) * 0.15
+      && last.y - x.y > 0 && last.y - x.y < Math.max(last.h, x.h) * 2
+      && x.x < b.x1 && x.end > b.x0;
+    if (!same) { b = { label, col: x.col || 0, lines: [], x0: x.x, x1: x.end, top: x.y + x.h, bottom: x.y }; out.push(b); }
+    b.lines.push(x);
+    b.x0 = Math.min(b.x0, x.x); b.x1 = Math.max(b.x1, x.end);
+    b.top = Math.max(b.top, x.y + x.h); b.bottom = Math.min(b.bottom, x.y - x.h * 0.25);
+  }
+  return out.map(b => ({ label: b.label, col: b.col, x0: b.x0, x1: b.x1, top: b.top, bottom: b.bottom, h: b.lines[0].h, text: b.lines.map(l => l.s).join('\n') }));
+}
