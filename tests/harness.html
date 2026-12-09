@@ -22,8 +22,8 @@
     const lib = globalThis.pdfjsLib;
     lib.GlobalWorkerOptions.workerSrc = new URL('../app/vendor/pdf.worker.min.js', location.href).href;
     const pdf = await lib.getDocument({ data: new Uint8Array(await (await fetch(url)).arrayBuffer()) }).promise;
-    const { pages, extras } = await pdfPages(pdf);
-    if ((await pdfOutlineMarks(pdf, pages).catch(() => false)) !== true) fontSizeMarks(pages);
+    const { pages, extras, blocks } = await pdfPages(pdf);
+    if (!blocks && (await pdfOutlineMarks(pdf, pages).catch(() => false)) !== true) fontSizeMarks(pages);
     const out = [];
     for (let n = 1; n <= pdf.numPages; n++) {
       const page = await pdf.getPage(n), vp = page.getViewport({ scale });
@@ -40,8 +40,8 @@
     const lib = globalThis.pdfjsLib;
     lib.GlobalWorkerOptions.workerSrc = new URL('../app/vendor/pdf.worker.min.js', location.href).href;
     const pdf = await lib.getDocument({ data: new Uint8Array(await (await fetch(url)).arrayBuffer()) }).promise;
-    const { pages } = await pdfPages(pdf);
-    if ((await pdfOutlineMarks(pdf, pages).catch(() => false)) !== true) fontSizeMarks(pages);
+    const { pages, blocks } = await pdfPages(pdf);
+    if (!blocks && (await pdfOutlineMarks(pdf, pages).catch(() => false)) !== true) fontSizeMarks(pages);
     return pages.map(l => l.map(x => ({ x: x.x, end: x.end, y: x.y, h: x.h, s: x.s, label: lineLabel(x) })));
   };
   window.harnessReady = true;

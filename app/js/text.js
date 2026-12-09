@@ -1,6 +1,6 @@
 // Text cleanup and sentence splitting shared by every importer.
 
-export const DEFAULT_CLEANUP = { cite: true, foot: true, url: true, head: true, refs: true, fnotes: true, caps: true, tables: true, linenums: true, math: true };
+export const DEFAULT_CLEANUP = { cite: true, foot: true, url: true, head: true, refs: true, fnotes: true, caps: true, tables: true, linenums: true, math: true, readAsides: false };
 
 // Skipped text: kept in the reading (shown dimmed, not read aloud) instead of deleted.
 // Blocks are { skip: kind, text } items in the paragraph stream; inline bits (citations,
@@ -9,9 +9,10 @@ export const skip = (kind, text) => ({ skip: kind, text: String(text).replace(/\
 export const isSkip = p => !!p && typeof p === 'object' && 'skip' in p;
 export const INL = '';
 // The Cleanup option that controls each kind.
-export const SKIP_OPTION = { cite: 'cite', footnum: 'foot', footnote: 'fnotes', caption: 'caps', figure: 'caps', table: 'tables', linenum: 'linenums', equation: 'math', header: 'head', margin: 'head', references: 'refs' };
-export const SKIP_LABEL = { manual: 'text you skipped', cite: 'citation', footnum: 'footnote number', footnote: 'footnote', caption: 'caption', figure: 'figure text', table: 'table', linenum: 'line numbers', equation: 'equation', header: 'header or footer', margin: 'margin text', references: 'references' };
-const skipOn = (kind, o) => o[SKIP_OPTION[kind] || kind] !== false;
+export const SKIP_OPTION = { cite: 'cite', footnum: 'foot', footnote: 'fnotes', caption: 'caps', figure: 'caps', table: 'tables', linenum: 'linenums', equation: 'math', header: 'head', margin: 'head', references: 'refs', pullquote: 'caps', front: 'head', back: 'refs' };
+export const SKIP_LABEL = { manual: 'text you skipped', cite: 'citation', footnum: 'footnote number', footnote: 'footnote', caption: 'caption', figure: 'figure text', table: 'table', linenum: 'line numbers', equation: 'equation', header: 'header or footer', margin: 'margin text', references: 'references', aside: 'aside (sidebar)', pullquote: 'pull quote', front: 'cover or contents', back: 'back matter' };
+// Asides (sidebar boxes) are skipped unless "Read asides" is on.
+const skipOn = (kind, o) => kind === 'aside' ? !o.readAsides : o[SKIP_OPTION[kind] || kind] !== false;
 
 // Cleans one paragraph. Inline skips go into `inl` (in order) and leave an INL placeholder.
 export function clean(t, o, inl = null) {

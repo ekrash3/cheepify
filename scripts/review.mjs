@@ -11,10 +11,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, serve, browser } from './headless.mjs';
+import { locate, scoreLayout, summarize } from './layout-score.mjs';
 
 const CORPUS = path.resolve(process.env.CHEEPIFY_CORPUS || path.join(ROOT, '..', 'local', 'cheepify-corpus'));
 const IN = path.join(CORPUS, 'inputs'), OUT = path.join(CORPUS, 'review'), EXP = path.join(CORPUS, 'expected');
-const want = process.argv.slice(2);
+// --truth: open on the ground truth to edit it (the review step). Default: show what the importer
+// does now and flag every block whose label differs from the truth (before and after views).
+const EDIT = process.argv.includes('--truth');
+const want = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const files = fs.readdirSync(IN).filter(f => /\.pdf$/i.test(f) && (!want.length || want.some(w => f.includes(w)))).sort();
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -32,16 +36,23 @@ for (const f of files) {
   const name = f.replace(/\.pdf$/i, '');
   const truthFile = path.join(EXP, name + '.blocks.json');
   const truth = fs.existsSync(truthFile) ? JSON.parse(fs.readFileSync(truthFile, 'utf8')) : null;
-  fs.writeFileSync(path.join(OUT, name + '.html'), html(name, pages, truth));
+  // Compare mode: each block's truth label is the one most of its words sit in.
+  if (truth && !EDIT) pages.forEach((p, i) => p.blocks.forEach(k => {
+    const tally = {};
+    for (const l of k.lines) { const t = truth.pages[i] && locate(truth.pages[i].blocks, l); if (t) tally[t.label] = (tally[t.label] || 0) + (l.s.match(/\S+/g) || []).length; }
+    k.truth = Object.entries(tally).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  }));
+  const score = truth && !EDIT ? summarize(scoreLayout(truth, pages.map(p => p.blocks.flatMap(k => k.lines.map(l => ({ ...l, label: k.label })))))) : '';
+  fs.writeFileSync(path.join(OUT, name + '.html'), html(name, pages, EDIT ? truth : null, score));
   console.log(`${f}: ${pages.length} pages, ${pages.reduce((n, p) => n + p.blocks.length, 0)} blocks, ${((Date.now() - t0) / 1000).toFixed(1)} s -> review/${name}.html`);
 }
 await b.close();
 server.close();
 
-function html(name, pages, truth) {
+function html(name, pages, truth, score) {
   const data = pages.map((p, i) => ({
     page: i + 1, img: p.img, view: p.view, margin: p.margin,
-    blocks: p.blocks.map((k, j) => ({ id: `p${i + 1}b${j + 1}`, order: j + 1, label: k.label, box: [k.x0, k.top, k.x1, k.bottom].map(v => +v.toFixed(1)), h: +k.h.toFixed(1), text: k.text })),
+    blocks: p.blocks.map((k, j) => ({ id: `p${i + 1}b${j + 1}`, order: j + 1, label: k.label, truth: k.truth, box: [k.x0, k.top, k.x1, k.bottom].map(v => +v.toFixed(1)), h: +k.h.toFixed(1), text: k.text })),
   }));
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -70,9 +81,11 @@ button{font:inherit;padding:6px 12px;border-radius:8px;border:1px solid var(--li
 .blk pre{white-space:pre-wrap;margin:6px 0 0;font:13px/1.4 ui-monospace,Menlo,monospace;color:var(--ink)}
 .blk.skip pre{color:var(--mute)}.was{color:var(--mute);font-size:12px}
 .margin{color:var(--mute);font-size:12px;margin-top:6px}
+.blk.wrong{outline:3px solid #e5484d}.box.wrong{box-shadow:0 0 0 3px #e5484d}
 </style></head><body>
 <header><h1>${name}</h1><div class="legend" id="legend"></div>
 <button id="dl">Download corrections</button><button id="copy">Copy JSON</button><span id="status" class="was"></span></header>
+${score ? `<p class="howto"><b>Against the reviewed truth:</b> ${score}. Blocks outlined in red are read when they should be skipped, or skipped when they should be read; the card says what the truth calls them.</p>` : ''}
 <p class="howto">Each block is outlined on the page, numbered in the order it is read, and labeled with what the importer thinks it is. Body and heading are read aloud; everything else is skipped. Fix a block by changing its <b>label</b> or <b>order</b> number (any numbers; only their order matters), and use the note for anything else, such as "split after 'full-'" or "these two are one block". Changes save in this browser as you go. When done, press <b>Download corrections</b>.</p>
 <main id="main"></main>
 <script>
@@ -117,7 +130,9 @@ for (const p of DATA) {
       card.classList.toggle('skip', !READ.has(c.label));
       const changed = c.label !== b.label || +c.order !== b.order || c.note;
       card.classList.toggle('changed', !!changed);
-      card.querySelector('.was').textContent = changed ? 'importer: ' + b.order + ' ' + b.label : '';
+      card.querySelector('.was').textContent = changed ? 'importer: ' + b.order + ' ' + b.label : b.truth && b.truth !== c.label ? 'truth: ' + b.truth : '';
+      const wrong = b.truth && b.truth !== c.label && (READ.has(b.truth) !== READ.has(c.label));
+      card.classList.toggle('wrong', !!wrong); box.classList.toggle('wrong', !!wrong);
     };
     const set = (k, v) => { saved[b.id] = { ...cur(), [k]: v }; save(); paint(); };
     ord.onchange = () => set('order', +ord.value); sel.onchange = () => set('label', sel.value); note.oninput = () => set('note', note.value);

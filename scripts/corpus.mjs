@@ -107,11 +107,13 @@ for (const f of files) {
     const stem = f.replace(/\.pdf$/i, '');
     const L = [`# layout of ${f} against the reviewed truth`, summarize(sc), `words scored ${sc.words}, unmatched ${sc.unmatched}`, '', '## Confusion (truth -> importer, words)'];
     for (const [k, v] of Object.entries(sc.confusion)) L.push(`${String(v).padStart(6)}  ${k}`);
+    L.push('', '## Reading order goes back (the line read after a later one)');
+    for (const e of sc.jumps) L.push(`p${e.page} ${e.block}: ${e.s}`);
     L.push('', '## Mismatched lines');
     for (const e of sc.errors) L.push(`p${e.page} ${e.block} ${e.want} -> ${e.got}: ${e.s}`);
     fs.writeFileSync(path.join(ACT, stem + '.layout.txt'), L.join('\n') + '\n');
     const floorFile = path.join(EXP, stem + '.score.json');
-    const { errors, confusion, ...score } = sc;
+    const { errors, confusion, jumps, ...score } = sc;
     let verdict = '';
     if (flag('--update')) fs.writeFileSync(floorFile, JSON.stringify(score, null, 1) + '\n');
     else if (fs.existsSync(floorFile)) {

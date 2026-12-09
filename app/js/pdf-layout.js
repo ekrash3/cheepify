@@ -18,7 +18,7 @@ export function fromPdfItem(it, styles = {}) {
 }
 
 // Fragments: runs of items in content-stream order on one baseline with no wide gap.
-function fragments(items) {
+export function fragments(items) {
   const out = [];
   let cur = null, lastSpace = false;
   const close = () => { if (cur && cur.s.trim()) out.push(cur); cur = null; };
@@ -316,14 +316,14 @@ export function groupBlocks(lines) {
   for (const x of lines) {
     const label = lineLabel(x);
     const last = b && b.lines[b.lines.length - 1];
-    const same = b && b.label === label && label !== 'heading' && !x.top && (x.col || 0) === (b.col || 0)
+    const same = b && b.label === label && label !== 'heading' && !x.top && (x.block == null || x.block === b.block) && (x.col || 0) === (b.col || 0)
       && Math.abs(x.h - last.h) <= Math.max(last.h, x.h) * 0.15
       && last.y - x.y > 0 && last.y - x.y < Math.max(last.h, x.h) * 2
       && x.x < b.x1 && x.end > b.x0;
-    if (!same) { b = { label, col: x.col || 0, lines: [], x0: x.x, x1: x.end, top: x.y + x.h, bottom: x.y }; out.push(b); }
+    if (!same) { b = { label, block: x.block, col: x.col || 0, lines: [], x0: x.x, x1: x.end, top: x.y + x.h, bottom: x.y }; out.push(b); }
     b.lines.push(x);
     b.x0 = Math.min(b.x0, x.x); b.x1 = Math.max(b.x1, x.end);
     b.top = Math.max(b.top, x.y + x.h); b.bottom = Math.min(b.bottom, x.y - x.h * 0.25);
   }
-  return out.map(b => ({ label: b.label, col: b.col, x0: b.x0, x1: b.x1, top: b.top, bottom: b.bottom, h: b.lines[0].h, text: b.lines.map(l => l.s).join('\n') }));
+  return out.map(b => ({ label: b.label, col: b.col, x0: b.x0, x1: b.x1, top: b.top, bottom: b.bottom, h: b.lines[0].h, text: b.lines.map(l => l.s).join('\n'), lines: b.lines.map(l => ({ x: l.x, end: l.end, y: l.y, h: l.h, s: l.s })) }));
 }

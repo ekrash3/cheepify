@@ -1,7 +1,8 @@
 // File importers: PDF, Word, EPUB, HTML and plain text. Libraries are vendored
 // so the same code runs in the web app and in the Chrome extension.
 import { textToParas, htmlParas, finishParas, CHAPTER, head, skip } from './text.js';
-import { fromPdfItem, layoutPage, classifyLines } from './pdf-layout.js';
+import { fromPdfItem, layoutPage, classifyLines, fragments, stripLineNumbers } from './pdf-layout.js';
+import { blockLayout, isOcrText } from './pdf-blocks.js';
 
 const loaded = {};
 export function loadScript(name) {
@@ -26,7 +27,8 @@ export const CHAPTER_MS = 4000;
 // Every page's lines in reading order, with `kind` set on the ones to skip, plus each page's
 // margin text and size. Shared by readPdf and the corpus review tool (scripts/review.mjs).
 export async function pdfPages(pdf, status = () => {}) {
-  const pages = [], extras = [];
+  const pages = [], extras = [], raw = [];
+  let ocr = 0, real = 0;
   for (let n = 1; n <= pdf.numPages; n++) {
     status(`Reading page ${n} of ${pdf.numPages}…`);
     const page = await within(pdf.getPage(n), 30000);
@@ -34,11 +36,19 @@ export async function pdfPages(pdf, status = () => {}) {
     const tc = await within(page.getTextContent(), 30000);
     if (tc === LATE) throw STUCK();
     const items = tc.items.filter(it => 'str' in it).map(it => fromPdfItem(it, tc.styles));
+    if (items.some(i => i.s.trim())) { if (isOcrText(tc.styles)) ocr++; else real++; }
     const { lines, margin, linenums } = layoutPage(items, { width: page.view[2] - page.view[0] });
     pages.push(lines);
+    raw.push(items);
     extras.push({ margin, linenums, view: page.view });
   }
   if (!pages.some(l => l.length)) throw new Error('This PDF has no text layer (it looks like a scan). Run it through OCR first.');
+  // A scan with an OCR text layer: lay it out by blocks (pdf-blocks.js), which knows sidebars,
+  // pull quotes, exhibits, covers and ad pages from geometry alone.
+  if (ocr > real) {
+    const { pages: lines } = blockLayout(raw.map(items => fragments(stripLineNumbers(items).items.filter(i => !i.rot))));
+    return { pages: lines, extras, blocks: true };
+  }
 
   // Running headers, footers and page numbers that repeat across pages. Candidates are the two
   // highest and two lowest lines on the page (by position: a footer can sit at the bottom of the
@@ -67,7 +77,7 @@ async function readPdf(file, o, status) {
   const lib = globalThis.pdfjsLib;
   lib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
   const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-  const { pages, extras } = await pdfPages(pdf, status);
+  const { pages, extras, blocks } = await pdfPages(pdf, status);
 
   // Headings: the PDF's own outline (bookmarks) when it has one, otherwise lines set larger than the body.
   // Never blocks opening: the bookmarks get CHAPTER_MS, then the reading opens with font-size
@@ -75,7 +85,8 @@ async function readPdf(file, o, status) {
   status('Finding chapters…');
   let note = '';
   const marked = [];
-  const got = await within(pdfOutlineMarks(pdf, pages, marked).catch(() => false), CHAPTER_MS);
+  // Scans laid out by blocks already have their headings (and the Summary chapter).
+  const got = blocks ? true : await within(pdfOutlineMarks(pdf, pages, marked).catch(() => false), CHAPTER_MS);
   if (got === LATE) {
     for (const x of marked) { delete x.marks; delete x.solo; } // half-done bookmarks: drop them
     marked.length = 0;
@@ -91,7 +102,10 @@ async function readPdf(file, o, status) {
   const ended = () => /[.?!"”]$/.test(buf.trim());
   const push = () => { if (buf.trim()) paras.push(buf.trim()); buf = ''; if (pend.length) { paras.push(...pend); pend = []; } };
   const emit = sk => { if (!sk.text) return; if (buf.trim() && !ended()) pend.push(sk); else { push(); paras.push(sk); } };
-  const flushGrp = () => { if (grp) emit(skip(grp.kind, grp.parts.join(' '))); grp = null; };
+  // Sidebars (asides) wait for the end of their section: the next heading, or the end.
+  let asides = [];
+  const flushGrp = () => { if (grp) { const sk = skip(grp.kind, grp.parts.join(' ')); if (grp.kind === 'aside') asides.push(sk); else emit(sk); } grp = null; };
+  const flushAsides = () => { if (asides.length) { push(); paras.push(...asides); asides = []; } };
   const add = s => {
     s = s.trim();
     if (!buf) { buf = s; return; }
@@ -110,13 +124,13 @@ async function readPdf(file, o, status) {
     for (let i = 0; i < l.length; i++) {
       const x = l[i];
       if (x.kind) {
-        if (!grp || grp.kind !== x.kind || x.capStart) { flushGrp(); grp = { kind: x.kind, parts: [] }; }
+        if (!grp || grp.kind !== x.kind || x.capStart || (x.top && x.kind !== 'aside' && grp.block !== x.block)) { flushGrp(); grp = { kind: x.kind, parts: [], block: x.block }; }
         grp.parts.push(x.s.trim());
         continue;
       }
       flushGrp();
       const p = l[i - 1];
-      if (x.marks) { push(); paras.push(...x.marks); }
+      if (x.marks) { push(); flushAsides(); if (x.chapter) paras.push(CHAPTER); paras.push(...x.marks); }
       else if (buf && !x.cont) {
         // The top of a column, a page or the text after a skipped block continues the paragraph
         // unless the last line ended one.
@@ -133,6 +147,7 @@ async function readPdf(file, o, status) {
     if (ended()) push();
   });
   push();
+  flushAsides();
   let title = '';
   try { const m = await within(pdf.getMetadata(), 2000); if (m !== LATE) title = (m.info && m.info.Title || '').trim(); } catch {}
   return { paras, note, title };

@@ -9,7 +9,7 @@
 export const READ = new Set(['body', 'heading', 'summary']);
 const words = s => (s.match(/\S+/g) || []).length;
 
-function locate(blocks, l) {
+export function locate(blocks, l) {
   const cx = (l.x + l.end) / 2, cy = l.y + l.h * 0.35;
   let best = null, bd = Infinity;
   for (const b of blocks) {
@@ -25,7 +25,7 @@ function locate(blocks, l) {
 // mismatches (for the report).
 export function scoreLayout(truth, pages) {
   const t = { words: 0, wrongRead: 0, wrongSkip: 0, labelOk: 0, unmatched: 0 };
-  const errors = [], seq = [], confusion = {};
+  const errors = [], seq = [], confusion = {}, jumps = [];
   pages.forEach((lines, pi) => {
     const tp = truth.pages[pi];
     if (!tp) return;
@@ -41,7 +41,9 @@ export function scoreLayout(truth, pages) {
       if (wr && !gr) t.wrongSkip += n;
       if (want !== got) errors.push({ page: pi + 1, block: b.id, want, got, s: l.s });
       if (gr && wr) {
-        seq.push((pi + 1) * 1e7 + b.order * 1e4 + Math.max(0, Math.min(9999, Math.round(10000 - l.y * 10))));
+        const key = (pi + 1) * 1e7 + b.order * 1e4 + Math.max(0, Math.min(9999, Math.round(10000 - l.y * 10)));
+        if (seq.length && key < seq[seq.length - 1] && Math.floor(key / 1e7) <= Math.floor(seq[seq.length - 1] / 1e7)) jumps.push({ page: pi + 1, block: b.id, s: l.s });
+        seq.push(key);
       }
     }
   });
@@ -53,7 +55,7 @@ export function scoreLayout(truth, pages) {
     labels: +(100 * t.labelOk / Math.max(1, t.words)).toFixed(1),
     order: +(100 * tails.length / Math.max(1, seq.length)).toFixed(1),
     confusion: Object.fromEntries(Object.entries(confusion).sort((a, b) => b[1] - a[1])),
-    errors,
+    errors, jumps,
   };
 }
 
