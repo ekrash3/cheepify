@@ -26,6 +26,7 @@ npm run fetch:kokoro # (re)download the bundled Kokoro model (gitignored)
 npm test             # unit tests (layout, cleanup, skipped text, normalization)
 npm run check        # page checks: Chromium, WebKit, WebKit at iPhone size (Playwright)
 npm run corpus       # The maintainer's real readings, outside git: ../local/cheepify-corpus (see README)
+npm run review       # page images with layout blocks vs the reviewed ground truth (--truth to edit it)
 npm run check:kokoro # the real Kokoro model: default voice, first play, MP3, locked listening, RTF
 npm run check:ext    # the built extension in Chromium (after build:ext)
 npm run a11y         # axe-core audit; npm run perf (300-page PDF); npm run screenshots

@@ -99,6 +99,16 @@ Newest context first within each section. Dates are when the thing was learned o
 - Model start (WASM compile, session create) sends no progress and can hang silently, so `loadKokoro` has an inactivity limit (`quietMs`, 60 s) and `ensureKokoro` retries once on one thread. Don't default phones to one thread: WebKit went from RTF 0.83 to 1.4.
 - Playwright routes don't reach worker requests in WebKit; to simulate a hung worker, stub `Worker` in an init script.
 
+## Scanned PDFs (2026-12-09)
+
+- **Scans need their own layout pass.** An OCR text layer (pdf.js styles all ascent 1, descent 0) has one glyphless font, so font-based headings and sizes mean nothing. `pdf-blocks.js` builds blocks from line geometry (pitch, height, x-overlap), finds the body's height and column width by character count, and labels blocks by shape, position and repetition. Born-digital PDFs keep the old pipeline.
+- **Ground truth first, then score against it.** `npm run review` renders page images with block outlines; the reviewed `expected/*.blocks.json` plus `layout-score.mjs` count words read that should be skipped (and the reverse), labels and order. Most rules came from reading the mismatch list, not from guessing.
+- **OCR line heights jitter by a point** (10 vs 11 in one paragraph), and one scan (a book chapter) wanders 7 to 12. Tolerate jitter at a steady pitch, and only on a noisy scan (measured per document) let full-width lines next to body text stay body.
+- **Justified lines come in pieces.** Join same-line pieces unless lines nearby show an empty gutter at that spot, looking a few lines up and down: a short last line of a paragraph sits next to a gutter that isn't one.
+- **Headings must introduce something.** Big text with nothing read under it is a chart label. Exhibit titles with chart labels under them make an exhibit zone (caption plus figure).
+- **The dictionary is a Bloom filter of web2** (public domain, base forms only, about 1 percent false positives that grow with each ending tried). A real-word test alone is not enough: fixes must also be used often in the same document, names never gain or lose letters, and joins of two space-separated pieces need both to be nonsense or the joined word to appear elsewhere. Real-word errors ("far" for "for", "bath" for "both") are left alone.
+- **Precache new modules.** `sw.js` lists every file; a new module missing from the list breaks offline use.
+
 ## Process notes
 
 - **The maintainer works across this chat (planning) and Claude Code on his Mac (building).** Plans go in `docs/*.md` and issues; Claude Code builds from them and reports a phone test list.

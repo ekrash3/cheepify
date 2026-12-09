@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 (2026-12-09)
+
+**Scanned PDFs read like the article**
+- Scanned PDFs (an OCR text layer, as most business-school coursepacks have) are laid out by blocks of text from the page geometry, not fonts. Each block is body, heading, summary, sidebar, pull quote, figure, caption, table, footnote, header or footer, margin note, front matter or back matter, and pages are read column by column.
+- Sidebar boxes are read at the end of their section, only if **Read asides** is on (off by default). Pull quotes, figures, chart labels, captions, the cover and contents, endnotes and order forms are skipped, dimmed, tap to include. "The Idea in Brief" and "The Idea in Practice" become a first chapter called Summary.
+- Numbered section headings stuck to their first paragraph are split off, and a heading that wraps onto two lines is one chapter. Two-column sidebars no longer merge line by line, and OCR garbage on a colored banner isn't read.
+- OCR cleanup before speaking: list bullets read as « ¢ * or "e", misread Roman section numbers ("ll." for II.), misread words ("fram", "compames", "svstem") fixed only to real words the same document uses, and words hyphenated at the end of a column rejoined. Reprint and order numbers are read digit by digit.
+- On the three reviewed readings, the words read that should be skipped went from about 6,550 to 3, and the reading order matches the review.
+
 ## 1.1.0 (2026-12-04)
 
 **Voices that always speak**

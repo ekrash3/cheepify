@@ -148,6 +148,7 @@ npm run a11y         # axe-core accessibility audit, light and dark, Chromium an
 npm run perf         # a synthetic 300-page PDF: import and reader timings
 npm run screenshots  # README and Chrome Web Store screenshots (synthetic readings only)
 npm run corpus       # import real readings kept outside git and diff the report (see below)
+npm run review       # scanned PDFs: page images with layout blocks against the reviewed ground truth
 ```
 
 The checks use Playwright's Chromium and WebKit (`npx playwright install chromium webkit` once); the corpus uses the Chrome installed on your machine (`CHROME_PATH` to override).
@@ -162,6 +163,8 @@ app/                 the web app (deployed to GitHub Pages as-is)
   js/main.js         UI, reader, library, notes
   js/text.js         cleanup, skipped text, sentence splitting, outlines
   js/pdf-layout.js   PDF page layout: columns, reading order, footnotes, captions, tables
+  js/pdf-blocks.js   Scanned PDFs: blocks, labels (sidebars, pull quotes, figures...), order
+  js/ocr-fix.js      OCR cleanup before speaking (bullets, numerals, misread words)
   js/speak.js        text normalization before speaking
   js/importers.js    PDF, Word, EPUB, HTML and text import
   js/store.js        IndexedDB library, notes, backup
