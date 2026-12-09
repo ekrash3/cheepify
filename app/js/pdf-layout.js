@@ -309,11 +309,12 @@ export function stripLineNumbers(items) {
 // height and no wide gap. Each block gets a label from its lines (body, heading, header/footer,
 // figure, caption, table, footnote, equation) and a bounding box in PDF units.
 const KIND_LABEL = { header: 'header/footer', figure: 'figure', caption: 'caption', table: 'table', footnote: 'footnote', equation: 'equation' };
+export const lineLabel = x => x.label || (x.marks ? 'heading' : KIND_LABEL[x.kind] || (x.kind ? x.kind : 'body'));
 export function groupBlocks(lines) {
   const out = [];
   let b = null;
   for (const x of lines) {
-    const label = x.marks ? 'heading' : KIND_LABEL[x.kind] || 'body';
+    const label = lineLabel(x);
     const last = b && b.lines[b.lines.length - 1];
     const same = b && b.label === label && label !== 'heading' && !x.top && (x.col || 0) === (b.col || 0)
       && Math.abs(x.h - last.h) <= Math.max(last.h, x.h) * 0.15

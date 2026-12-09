@@ -12,6 +12,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ROOT, serve, browser } from './headless.mjs';
 import { speakable } from '../app/js/speak.js';
+import { scoreLayout, summarize } from './layout-score.mjs';
 
 const CORPUS = path.resolve(process.env.CHEEPIFY_CORPUS || path.join(ROOT, '..', 'local', 'cheepify-corpus'));
 const args = process.argv.slice(2);
@@ -98,6 +99,30 @@ for (const f of files) {
     }
   }
   console.log(`${f.padEnd(44)} ${summary(r)}  ${((Date.now() - t0) / 1000).toFixed(1)}s  ${status}`);
+  // Layout against the reviewed ground truth (scripts/review.mjs), where there is one.
+  const truthFile = path.join(EXP, f.replace(/\.pdf$/i, '') + '.blocks.json');
+  if (/\.pdf$/i.test(f) && fs.existsSync(truthFile)) {
+    const pages = await page.evaluate(u => window.layoutForTest(u), `${url}/corpus/${encodeURIComponent(f)}`);
+    const sc = scoreLayout(JSON.parse(fs.readFileSync(truthFile, 'utf8')), pages);
+    const stem = f.replace(/\.pdf$/i, '');
+    const L = [`# layout of ${f} against the reviewed truth`, summarize(sc), `words scored ${sc.words}, unmatched ${sc.unmatched}`, '', '## Confusion (truth -> importer, words)'];
+    for (const [k, v] of Object.entries(sc.confusion)) L.push(`${String(v).padStart(6)}  ${k}`);
+    L.push('', '## Mismatched lines');
+    for (const e of sc.errors) L.push(`p${e.page} ${e.block} ${e.want} -> ${e.got}: ${e.s}`);
+    fs.writeFileSync(path.join(ACT, stem + '.layout.txt'), L.join('\n') + '\n');
+    const floorFile = path.join(EXP, stem + '.score.json');
+    const { errors, confusion, ...score } = sc;
+    let verdict = '';
+    if (flag('--update')) fs.writeFileSync(floorFile, JSON.stringify(score, null, 1) + '\n');
+    else if (fs.existsSync(floorFile)) {
+      const was = JSON.parse(fs.readFileSync(floorFile, 'utf8'));
+      const worse = score.wrongRead > was.wrongRead + 5 || score.wrongSkip > was.wrongSkip + 5 || score.labels < was.labels - 0.5 || score.order < was.order - 0.5;
+      const better = !worse && (score.wrongRead < was.wrongRead || score.wrongSkip < was.wrongSkip || score.labels > was.labels || score.order > was.order);
+      verdict = worse ? `  WORSE than accepted (${summarize(was)})` : better ? '  better than accepted' : '  same as accepted';
+      if (worse) changed++;
+    }
+    console.log(`${''.padEnd(44)} layout: ${summarize(sc)}${verdict}`);
+  }
 }
 await b.close();
 server.close();

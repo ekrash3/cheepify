@@ -3,7 +3,7 @@
 <title>Cheepify import harness</title>
 <script type="module">
   import { readFile, readPage, loadScript, pdfPages, pdfOutlineMarks, fontSizeMarks } from '../app/js/importers.js';
-  import { groupBlocks } from '../app/js/pdf-layout.js';
+  import { groupBlocks, lineLabel } from '../app/js/pdf-layout.js';
   import { toReading, DEFAULT_CLEANUP } from '../app/js/text.js';
   // Import one file the way the app does and return the stored shape.
   window.importForTest = async (url, name, opts = {}) => {
@@ -32,6 +32,17 @@
       out.push({ img: c.toDataURL('image/jpeg', 0.72), view: extras[n - 1].view, margin: extras[n - 1].margin, blocks: groupBlocks(pages[n - 1]) });
     }
     return out;
+  };
+  // The layout the importer makes: every page's lines in reading order with their labels, for
+  // scoring against the reviewed ground truth (scripts/layout-score.mjs).
+  window.layoutForTest = async url => {
+    await loadScript('pdf.min.js');
+    const lib = globalThis.pdfjsLib;
+    lib.GlobalWorkerOptions.workerSrc = new URL('../app/vendor/pdf.worker.min.js', location.href).href;
+    const pdf = await lib.getDocument({ data: new Uint8Array(await (await fetch(url)).arrayBuffer()) }).promise;
+    const { pages } = await pdfPages(pdf);
+    if ((await pdfOutlineMarks(pdf, pages).catch(() => false)) !== true) fontSizeMarks(pages);
+    return pages.map(l => l.map(x => ({ x: x.x, end: x.end, y: x.y, h: x.h, s: x.s, label: lineLabel(x) })));
   };
   window.harnessReady = true;
 </script>
