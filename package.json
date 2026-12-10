@@ -1,6 +1,6 @@
 {
   "name": "cheepify",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "private": true,
   "description": "Free, open-source read-aloud web app and Chrome extension.",
   "license": "MIT",

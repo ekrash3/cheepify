@@ -343,6 +343,23 @@ await check('library folder (Chromium): saves readings, imports a dropped file, 
   await page.$eval('#libsync', e => e.click());
   await waitFor(() => /Synced/.test(document.getElementById('libnote').textContent));
   await new Promise(r => setTimeout(r, 2000)); // the position write after a re-read is delayed
+  // A reading added before the latest importer fixes is read again by itself after a sync.
+  await page.evaluate(async id => {
+    const lib = await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify');
+    const w = await (await (await lib.getDirectoryHandle('dropped-note')).getFileHandle('original.txt')).createWritable();
+    await w.write('A dropped file becomes a reading. It has two sentences. Now it has a third one. And a fourth.'); await w.close();
+    const db = await new Promise(ok => { const r = indexedDB.open('cheepify', 1); r.onsuccess = () => ok(r.result); });
+    await new Promise(ok => { const t = db.transaction('readings', 'readwrite'); const st = t.objectStore('readings'); const g = st.get(id); g.onsuccess = () => st.put({ ...g.result, imp: 0 }); t.oncomplete = ok; });
+    db.close();
+  }, rid);
+  await page.$eval('#libsync', e => e.click());
+  await waitFor(async id => {
+    const db = await new Promise(ok => { const r = indexedDB.open('cheepify', 1); r.onsuccess = () => ok(r.result); });
+    const row = await new Promise(ok => { const r = db.transaction('readings').objectStore('readings').get(id); r.onsuccess = () => ok(r.result); });
+    db.close(); return row && row.n === 4;
+  }, rid, 20000);
+  await waitFor(() => /Updated 1 reading/.test(document.getElementById('libnote').textContent), null, 10000);
+  await new Promise(r => setTimeout(r, 2000));
 
   // Another device reads to sentence 1, and in Finder the reading is dragged into a new folder.
   await page.evaluate(async () => {

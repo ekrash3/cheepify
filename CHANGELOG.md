@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.4 (2026-12-09)
+
+- Readings added before the latest reading fixes update themselves: after a library sync, each one with its original file in the library folder is read again in the background (one at a time, never the one that's open), keeping its place and notes. Settings shows the progress.
+
 ## 1.2.3 (2026-12-09)
 
 - Long runs of skipped text (a cover and table of contents, a page of chart labels) fold into one line, "Skipped: cover or contents (34 pieces)", that opens to show them, instead of a page of dimmed fragments before the reading starts.

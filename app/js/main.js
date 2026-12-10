@@ -272,15 +272,15 @@ $('lib').addEventListener('change', e => { const s = e.target.closest('[data-mv]
 // Import a reading's original file again (after importer fixes), keeping its id, folder, place
 // and notes: each note and the place move to the same sentence in the new text when it's still
 // there, else to the same spot proportionally.
-async function rereadOriginal(id) {
+async function rereadOriginal(id, quiet = false) {
   const meta = lib.find(d => d.id === id);
-  if (!meta || !library) return;
-  setStatus('Reading the original again…');
+  if (!meta || !library) return false;
+  if (!quiet) setStatus('Reading the original again…');
   try {
     const orig = await library.readOriginal(id);
-    if (!orig) { setStatus("This reading's original file isn't in the library folder.", true); return; }
-    const r0 = await readFile(new File([orig.bytes], orig.name), cleanup(), setStatus);
-    if (!r0.paras.length) { setStatus('No readable text found in the original.', true); return; }
+    if (!orig) { if (!quiet) setStatus("This reading's original file isn't in the library folder.", true); return false; }
+    const r0 = await readFile(new File([orig.bytes], orig.name), cleanup(), quiet ? () => {} : setStatus);
+    if (!r0.paras.length) { if (!quiet) setStatus('No readable text found in the original.', true); return false; }
     const r = toReading(meta.title, r0.paras);
     const old = (await store.getTextRow(id)).paras.flat(), now = r.paras.flat();
     const key = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -294,23 +294,46 @@ async function rereadOriginal(id) {
       return Math.min(now.length - 1, Math.round(at / Math.max(1, old.length) * now.length));
     };
     const wasOpen = doc && doc.id === id;
+    if (wasOpen && quiet) return false;   // never swap the text under someone reading it
     if (wasOpen) closeDoc();
     if (nat) nat.plugin.forgetReading({ id });
     for (const n of await store.notesFor(id)) { const at = remap(+n.at, n.quote); if (at !== +n.at) await store.addNote({ ...n, at }); }
     await store.saveText(id, r.paras, r.skips);
-    await store.patchReading(id, { n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, pos: remap(meta.pos || 0), updated: Date.now() });
-    setStatus('Read again from the original with the latest fixes.');
+    await store.patchReading(id, { n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, pos: remap(meta.pos || 0), updated: Date.now(), imp: IMPORT_VERSION });
+    if (!quiet) setStatus('Read again from the original with the latest fixes.');
     if (wasOpen) await openDoc(id);
-  } catch (e) { setStatus('Could not read the original again: ' + (e && e.message || e), true); }
+    return true;
+  } catch (e) { if (!quiet) setStatus('Could not read the original again: ' + (e && e.message || e), true); return false; }
+}
+
+// Readings added before the latest importer fixes, read again from their originals in the
+// background, one at a time, skipping the one that's open. Runs after a library sync.
+let upgrading = false;
+async function upgradeReadings() {
+  if (upgrading || !library) return;
+  upgrading = true;
+  try {
+    const todo = lib.filter(d => d.dir && d.source === 'file' && (d.imp || 0) < IMPORT_VERSION && !(doc && doc.id === d.id));
+    let done = 0;
+    for (const d of todo) {
+      libUi(`Updating readings with the latest reading fixes (${done + 1} of ${todo.length})…`);
+      if (await rereadOriginal(d.id, true)) done++;
+      else await store.patchReading(d.id, { imp: IMPORT_VERSION }, true); // no original: don't retry every sync
+    }
+    if (todo.length) libUi(`Library folder: ${libName}. Updated ${done} reading${done === 1 ? '' : 's'} with the latest reading fixes.`);
+  } finally { upgrading = false; }
 }
 
 // opts.original: { name, bytes } of the imported file, kept in the library folder.
 // opts.open: false adds it without opening it (files dropped into the library folder).
 // opts.folder: the Cheepify folder to file it in (default: the "Add to" choice).
+// Bump when importer changes should reach readings added before them: readings in a library
+// folder with an older `imp` are read again from their original file (upgradeReadings).
+const IMPORT_VERSION = 3;
 async function addReading(title, paras, source, url, opts = {}) {
   if (!paras.length) { setStatus('No readable text found.', true); return; }
   const r = toReading(title, paras);
-  const meta = { id: store.newId(), title: r.title, folder: opts.folder ?? $('addto').value, n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '' };
+  const meta = { id: store.newId(), title: r.title, folder: opts.folder ?? $('addto').value, n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '', imp: IMPORT_VERSION };
   try { await store.addReading(meta, r.paras, r.skips); }
   catch (e) {
     setStatus(e && e.name === 'QuotaExceededError'
@@ -1989,6 +2012,7 @@ async function syncLibrary(force) {
     if (doc && !lib.some(d => d.id === doc.id)) closeDoc();
     const bits = [r.added && `${r.added} added`, r.imported && `${r.imported} imported`, r.removed && `${r.removed} removed`, r.written && `${r.written} saved to the folder`].filter(Boolean);
     libUi(`Library folder: ${libName}. Synced ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${bits.length ? ' (' + bits.join(', ') + ')' : ''}.`);
+    setTimeout(() => upgradeReadings().catch(e => console.warn('upgrade', e)), 1500);
   } catch (e) {
     console.error(e);
     libUi(`Couldn't sync with ${libName}: ${e.message || e}`, true);
