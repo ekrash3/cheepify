@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.3 (2026-12-09)
+
+- Long runs of skipped text (a cover and table of contents, a page of chart labels) fold into one line, "Skipped: cover or contents (34 pieces)", that opens to show them, instead of a page of dimmed fragments before the reading starts.
+
 ## 1.2.2 (2026-12-09)
 
 - **Re-read original** on a reading in a library folder (the iPhone's iCloud library, or a folder picked in Chrome or Edge): imports its original file again with the latest reading fixes, keeping its place and notes. Readings otherwise keep the text from when they were added.

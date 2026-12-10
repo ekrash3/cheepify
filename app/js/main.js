@@ -409,12 +409,21 @@ async function openDoc(id, paras, meta, opts = {}) {
 function renderArt(paras) {
   const blocks = new Map(), inl = new Map();
   skips.forEach((x, k) => { const m = x.off == null ? blocks : inl; if (!m.has(x.at)) m.set(x.at, []); m.get(x.at).push(k); });
-  const blk = at => (blocks.get(at) || []).map(k => {
+  const one = k => {
     const x = skips[k], words = x.text.split(/\s+/).length;
     const shown = x.text.length > 320 ? esc(x.text.slice(0, 280)) + `<span class="more"> … ${words} words</span>` : esc(x.text);
     const small = x.kind === 'header' || x.kind === 'margin' || x.kind === 'linenum';
     return `<p class="sk${small ? ' tag' : ''}" data-k="${k}" data-label="Skipped ${esc(SKIP_LABEL[x.kind] || x.kind)}">${shown}</p>`;
-  }).join('');
+  };
+  // A long run of skipped blocks (a cover and contents, a page of chart labels) folds into one
+  // line that opens to show them.
+  const blk = at => {
+    const ks = blocks.get(at) || [];
+    if (ks.length < 5) return ks.map(one).join('');
+    const kinds = [...new Set(ks.map(k => SKIP_LABEL[skips[k].kind] || skips[k].kind))];
+    const what = kinds.length > 3 ? kinds.slice(0, 3).join(', ') + ' and more' : kinds.join(', ');
+    return `<details class="sk skrun"><summary>Skipped: ${esc(what)} (${ks.length} pieces)</summary>${ks.map(one).join('')}</details>`;
+  };
   const sentence = (s, ks) => {
     if (!ks) return esc(s);
     let out = '', from = 0;
@@ -1405,7 +1414,8 @@ $('notebtn').onclick = () => openNote(cur, true);
 let lastTap = { i: -1, t: 0 };
 $('art').addEventListener('click', e => {
   if (Date.now() < noClick) return;
-  const sk = e.target.closest('.sk');
+  if (e.target.closest('summary')) return;   // opens or folds a run of skipped text
+  const sk = e.target.closest('.sk[data-k]');
   if (sk) { openSkip(+sk.dataset.k); return; }
   const s = e.target.closest('span[data-i]'); if (!s) return;
   const i = +s.dataset.i, now = Date.now();
