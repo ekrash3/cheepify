@@ -399,8 +399,18 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
     original: (id, name, bytes) => run(async () => { const m = await linked(id); if (m) await fs.writeBytes(`${m.dir}/original.${name.split('.').pop().toLowerCase()}`, bytes); }),
   };
 
+  // The original file kept with a reading ({ name, bytes }), or null.
+  async function readOriginal(id) {
+    const m = await linked(id);
+    if (!m) return null;
+    const name = (await fs.list(m.dir)).map(e => e.name).find(n => !n.dir && /^original\./i.test(n) && DOC_EXT.test(n));
+    const bytes = name && await fs.readBytes(`${m.dir}/${name}`);
+    return bytes ? { name, bytes } : null;
+  }
+
   return {
     scan: () => run(scan),
+    readOriginal: id => run(() => readOriginal(id)),
     mirror,
     flush: () => { for (const id of [...pending.keys()]) mirror.state(id, true); return chain; },
     info: libInfo,

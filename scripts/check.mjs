@@ -323,6 +323,27 @@ await check('library folder (Chromium): saves readings, imports a dropped file, 
   assert.equal(files.filter(f => f.endsWith('/reading.json')).length, titles);
   assert.ok(files.filter(f => f.endsWith('/notes.md')).length === titles);
 
+  // Re-read original: the original file changed (as an importer fix would change its text); the
+  // reading takes the new text and keeps its id.
+  await page.evaluate(async () => {
+    const lib = await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify');
+    const w = await (await (await lib.getDirectoryHandle('dropped-note')).getFileHandle('original.txt')).createWritable();
+    await w.write('A dropped file becomes a reading. It has two sentences. Now it has a third one.'); await w.close();
+  });
+  const rid = await page.$eval('#lib [data-reread]', b => b.dataset.reread);
+  await page.$eval('#lib [data-reread]', b => b.click());
+  await waitFor(() => /Read again from the original/.test(document.getElementById('status')?.textContent || document.body.textContent), null, 15000);
+  const after = await page.evaluate(async id => {
+    const db = await new Promise(ok => { const r = indexedDB.open('cheepify', 1); r.onsuccess = () => ok(r.result); });
+    const row = await new Promise(ok => { const r = db.transaction('readings').objectStore('readings').get(id); r.onsuccess = () => ok(r.result); });
+    db.close(); return row;
+  }, rid);
+  assert.equal(after.n, 3, 'reread sentence count ' + JSON.stringify(after));
+  await page.$eval('#libnote', e => { e.textContent = ''; });
+  await page.$eval('#libsync', e => e.click());
+  await waitFor(() => /Synced/.test(document.getElementById('libnote').textContent));
+  await new Promise(r => setTimeout(r, 2000)); // the position write after a re-read is delayed
+
   // Another device reads to sentence 1, and in Finder the reading is dragged into a new folder.
   await page.evaluate(async () => {
     const lib = await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify');

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.2 (2026-12-09)
+
+- **Re-read original** on a reading in a library folder (the iPhone's iCloud library, or a folder picked in Chrome or Edge): imports its original file again with the latest reading fixes, keeping its place and notes. Readings otherwise keep the text from when they were added.
+- Scans: a large first letter (drop cap) that OCR missed is put back ("ome companies" reads "Some companies"), only when exactly one letter makes a word the document uses.
+
 ## 1.2.1 (2026-12-09)
 
 **Cleaner outlines, steadier library and notebook**

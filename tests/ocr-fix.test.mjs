@@ -64,3 +64,12 @@ test('reprint and order numbers are read digit by digit', () => {
   assert.equal(speakable('Product #5541'), 'Product number five five four one');
   assert.equal(speakable('sales of 96608 units'), 'sales of ninety-six thousand six hundred eight units');
 });
+
+test('a drop cap the OCR missed is put back only when one letter makes a word', async () => {
+  const { dropCap } = await import('../app/js/ocr-fix.js');
+  const words = new Set(['some', 'companies', 'the', 'he', 'and']);
+  const real = w => words.has(w);
+  assert.equal(dropCap('ome companies are far more profitable.', real), 'Some companies are far more profitable.');
+  assert.equal(dropCap('he market grew.', real), null);       // "he" is a word: leave it
+  assert.equal(dropCap('xqz is odd.', real), null);           // no letter makes a word
+});

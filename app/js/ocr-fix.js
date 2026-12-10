@@ -139,5 +139,30 @@ export function ocrFixer(texts, isWord) {
 export function ocrCleanup(paras, isWord) {
   const all = paras.map(p => typeof p === 'string' ? p : isSkip(p) ? p.text : isHead(p) ? p.head : '').filter(Boolean);
   const { fix } = ocrFixer(all, isWord);
-  return paras.map(p => typeof p === 'string' ? fix(p) : isSkip(p) ? { ...p, text: fix(p.text) } : isHead(p) ? { ...p, head: fix(p.head) } : p);
+  const out = paras.map(p => typeof p === 'string' ? fix(p) : isSkip(p) ? { ...p, text: fix(p.text) } : isHead(p) ? { ...p, head: fix(p.head) } : p);
+  // A drop cap the OCR never saw: the first paragraph of a section starts mid-word ("ome
+  // companies are…"). Put back the one capital that makes a real word.
+  const freq = new Map();
+  for (const t of all) for (const w of t.toLowerCase().match(/\p{L}+/gu) || []) freq.set(w, (freq.get(w) || 0) + 1);
+  // Judged by this document's own words: big word lists hold odd words like "ome".
+  const used = w => freq.get(w) || 0;
+  let opening = true;
+  for (let i = 0; i < out.length; i++) {
+    const p = out[i];
+    if (isHead(p) || (p && typeof p === 'object' && !isSkip(p) && !isHead(p))) { opening = true; continue; }
+    if (typeof p !== 'string') continue;
+    if (opening) out[i] = dropCap(p, w => used(w) >= 2, w => used(w) >= 3) || p;
+    // A heading set as a line of its own ("1 INTRODUCTION") opens a section too.
+    opening = p.length <= 90 && p.split(/\s+/).length <= 12 && !/[.!?,;:]["”’)]?$/.test(p.trim());
+  }
+  return out;
 }
+
+// `real(w)`: the fragment is a word in its own right; `common(w)`: the whole word is well used.
+export function dropCap(t, real, common = real) {
+  const m = /^(\p{Ll}{1,12})(?=[\s,.;:’'])/u.exec(t);
+  if (!m || real(m[1]) || !isWordStartFragment(m[1])) return null;
+  const hits = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].filter(c => common((c + m[1]).toLowerCase()));
+  return hits.length === 1 ? hits[0] + t : null;
+}
+const isWordStartFragment = w => w.length >= 2 || w === 'n' || w === 't';

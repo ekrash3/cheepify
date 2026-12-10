@@ -89,7 +89,7 @@ function readingRow(d) {
   if (d.notes) bits.push(d.notes + ' note' + (d.notes > 1 ? 's' : ''));
   const fopts = v => '<option value="">No folder</option>' + folders.map(x => `<option value="${esc(x)}"${x === v ? ' selected' : ''}>${esc(x)}</option>`).join('');
   if (d.done) bits.unshift('Completed');
-  return `<li class="r${d.done ? ' done' : ''}" data-r="${esc(d.id)}"><button class="open" data-id="${esc(d.id)}"><span class="t">${esc(d.title)}</span><span class="m">${bits.join(' · ')}</span><span class="bar"><i style="width:${pc}%"></i></span></button><span class="act">${folders.length ? `<select data-mv="${esc(d.id)}" aria-label="Move to folder">${fopts(folders.includes(d.folder) ? d.folder : '')}</select>` : ''}<button class="x" data-done="${esc(d.id)}">${d.done ? 'Not done' : 'Mark complete'}</button><button class="x${pendingDel === d.id ? ' warn' : ''}" data-del="${esc(d.id)}">${pendingDel === d.id ? 'Sure?' : 'Remove'}</button></span></li>`;
+  return `<li class="r${d.done ? ' done' : ''}" data-r="${esc(d.id)}"><button class="open" data-id="${esc(d.id)}"><span class="t">${esc(d.title)}</span><span class="m">${bits.join(' · ')}</span><span class="bar"><i style="width:${pc}%"></i></span></button><span class="act">${folders.length ? `<select data-mv="${esc(d.id)}" aria-label="Move to folder">${fopts(folders.includes(d.folder) ? d.folder : '')}</select>` : ''}<button class="x" data-done="${esc(d.id)}">${d.done ? 'Not done' : 'Mark complete'}</button>${library && d.dir ? `<button class="x" data-reread="${esc(d.id)}" title="Import the original file again with the latest reading fixes; keeps your place and notes">Re-read original</button>` : ''}<button class="x${pendingDel === d.id ? ' warn' : ''}" data-del="${esc(d.id)}">${pendingDel === d.id ? 'Sure?' : 'Remove'}</button></span></li>`;
 }
 function folderSection(f, items, label) {
   // Folders start closed; Unfiled starts open, so new readings are in view.
@@ -182,7 +182,7 @@ async function submitFolder() {
   let hold = null, drag = null, suppress = 0;
   const clearMarks = () => L.querySelectorAll('.drop,.ins-before,.ins-after').forEach(x => x.classList.remove('drop', 'ins-before', 'ins-after'));
   function start(x, y, target) {
-    if (target.closest('select,input,[data-del],[data-done],[data-fren],[data-fdel],[data-new]')) return;
+    if (target.closest('select,input,[data-del],[data-done],[data-reread],[data-fren],[data-fdel],[data-new]')) return;
     const fh = target.closest('.fhead[data-drag]'), r = target.closest('li.r');
     if (!fh && !r) return;
     const el = fh ? fh.closest('li.fold') : r;
@@ -258,7 +258,8 @@ async function submitFolder() {
   L.addEventListener('contextmenu', e => { if (hold || drag) e.preventDefault(); });
 }
 $('lib').addEventListener('click', async e => {
-  const o = e.target.closest('[data-id]'), x = e.target.closest('[data-del]');
+  const o = e.target.closest('[data-id]'), x = e.target.closest('[data-del]'), rr = e.target.closest('[data-reread]');
+  if (rr) { rereadOriginal(rr.dataset.reread); return; }
   if (o) openDoc(o.dataset.id);
   if (x) {
     const id = x.dataset.del;
@@ -267,6 +268,41 @@ $('lib').addEventListener('click', async e => {
   }
 });
 $('lib').addEventListener('change', e => { const s = e.target.closest('[data-mv]'); if (s) store.patchReading(s.dataset.mv, { folder: s.value }); });
+
+// Import a reading's original file again (after importer fixes), keeping its id, folder, place
+// and notes: each note and the place move to the same sentence in the new text when it's still
+// there, else to the same spot proportionally.
+async function rereadOriginal(id) {
+  const meta = lib.find(d => d.id === id);
+  if (!meta || !library) return;
+  setStatus('Reading the original again…');
+  try {
+    const orig = await library.readOriginal(id);
+    if (!orig) { setStatus("This reading's original file isn't in the library folder.", true); return; }
+    const r0 = await readFile(new File([orig.bytes], orig.name), cleanup(), setStatus);
+    if (!r0.paras.length) { setStatus('No readable text found in the original.', true); return; }
+    const r = toReading(meta.title, r0.paras);
+    const old = (await store.getTextRow(id)).paras.flat(), now = r.paras.flat();
+    const key = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const keys = now.map(key);
+    const remap = (at, quote) => {
+      const q = key(quote || old[at] || '').slice(0, 60);
+      if (q.length >= 12) {
+        const hits = keys.map((k, i) => k.includes(q) ? i : -1).filter(i => i >= 0);
+        if (hits.length) { const guess = Math.round(at / Math.max(1, old.length) * now.length); return hits.reduce((a, b) => Math.abs(b - guess) < Math.abs(a - guess) ? b : a); }
+      }
+      return Math.min(now.length - 1, Math.round(at / Math.max(1, old.length) * now.length));
+    };
+    const wasOpen = doc && doc.id === id;
+    if (wasOpen) closeDoc();
+    if (nat) nat.plugin.forgetReading({ id });
+    for (const n of await store.notesFor(id)) { const at = remap(+n.at, n.quote); if (at !== +n.at) await store.addNote({ ...n, at }); }
+    await store.saveText(id, r.paras, r.skips);
+    await store.patchReading(id, { n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, pos: remap(meta.pos || 0), updated: Date.now() });
+    setStatus('Read again from the original with the latest fixes.');
+    if (wasOpen) await openDoc(id);
+  } catch (e) { setStatus('Could not read the original again: ' + (e && e.message || e), true); }
+}
 
 // opts.original: { name, bytes } of the imported file, kept in the library folder.
 // opts.open: false adds it without opening it (files dropped into the library folder).

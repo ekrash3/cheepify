@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Cheepify",
   "short_name": "Cheepify",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Free, open-source read-aloud. Listen to any article, PDF, Word file or EPUB, with highlighting and voice notes.",
   "icons": {
     "16": "icons/icon-16.png",
