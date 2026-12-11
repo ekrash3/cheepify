@@ -793,13 +793,14 @@ let exporting = null;
 if (kok || nat) $('expbtn').hidden = false;
 $('exvoice').innerHTML = KOKORO_VOICES.map(([id, n, a]) => `<option value="${id}">${n} · ${a}</option>`).join('');
 $('expbtn').onclick = () => {
+  if (exporting) { $('expsheet').hidden = false; return; }   // reopened mid-export: just show progress
   if (nat) {
     $('exvoice').innerHTML = $('voice').innerHTML;
     $('exvoice').value = prefs.voice;
     // Same speed as playback, to the nearest option.
     const opts = [...$('exspeed').options].map(o => +o.value);
     $('exspeed').value = String(opts.reduce((a, b) => Math.abs(b - effRate()) < Math.abs(a - effRate()) ? b : a));
-    $('exdesc').textContent = 'Renders the reading on this iPhone and saves an MP3 to Files, On My iPhone, Cheepify. Keep Cheepify open with the screen on until it finishes; anything already played is reused. Long readings export much faster in the web app on a laptop.';
+    $('exdesc').textContent = 'Renders the reading on this iPhone and saves an MP3 to Files, On My iPhone, Cheepify. It keeps going if you hide this, switch apps or lock the phone: iOS shows its progress, and you get a notification when it\'s done. Anything already played is reused.';
     $('exstatus').textContent = '';
     estimateExport();
   } else {
@@ -810,6 +811,9 @@ $('expbtn').onclick = () => {
   $('expsheet').hidden = false;
 };
 $('excancel').onclick = () => { if (exporting) { exporting.cancel = true; nat && nat.plugin.cancelExport(); } else $('expsheet').hidden = true; };
+$('exhide').onclick = () => { $('expsheet').hidden = true; };
+// Progress on the MP3 button while an export runs with its sheet hidden.
+const exBadge = pc => { $('expbtn').innerHTML = (pc == null ? 'MP3' : `MP3 ${pc}%`) + '<span class="sr-only"> export</span>'; };
 // An honest estimate from this phone's measured Kokoro speed and what's already cached.
 const fmtMin = s => s < 90 ? 'under 2 minutes' : `about ${Math.round(s / 60)} minutes`;
 async function estimateExport() {
@@ -838,11 +842,18 @@ async function nativeExport(job) {
   $('exbar').hidden = false; $('exstatus').textContent = 'Rendering…';
   const t0 = Date.now();
   let bgWarned = false;
+  let background = false;
+  const mode = await nat.plugin.addListener('exportMode', e => {
+    background = !!e.background;
+    $('exhide').hidden = !background;
+    if (!background) $('exstatus').textContent = 'Rendering… This iPhone can\'t render in the background, so keep Cheepify open with the screen on.';
+  });
   const sub = await nat.plugin.addListener('exportProgress', ({ done, total }) => {
     // Time left from the pace so far (cached sentences go fast, so this settles after a few).
     const left = (Date.now() - t0) / done * (total - done) / 1000;
     $('exbar').firstElementChild.style.width = (100 * done / total) + '%';
-    $('exstatus').textContent = `Rendering sentence ${done} of ${total}${done > 5 ? ` · ${fmtMin(left)} left` : ''}` + (bgWarned ? '. It paused while Cheepify was in the background.' : '');
+    exBadge(Math.floor(100 * done / total));
+    $('exstatus').textContent = `Rendering sentence ${done} of ${total}${done > 5 ? ` · ${fmtMin(left)} left` : ''}` + (bgWarned ? '. It paused while Cheepify was in the background.' : background ? '. You can hide this or lock the phone.' : '');
   });
   const bg = await nat.plugin.addListener('exportBackground', () => {
     bgWarned = true;
@@ -852,8 +863,8 @@ async function nativeExport(job) {
     await nat.plugin.exportAudio({ start: a, end: b, voiceId: voice ? voice.id : '', rate: +$('exspeed').value, title: safeName(doc.title) + part });
     $('exstatus').textContent = 'Done. The MP3 is in Files, On My iPhone, Cheepify.';
   } catch (e) {
-    throw new Error(job.cancel || /cancel/i.test(e.message) ? 'cancelled' : e.message);
-  } finally { sub.remove(); bg.remove(); }
+    throw new Error(job.cancel || /^cancel/i.test(e.message) ? 'cancelled' : e.message);
+  } finally { sub.remove(); bg.remove(); mode.remove(); exBadge(null); $('exhide').hidden = true; }
 }
 $('exgo').onclick = async () => {
   if (exporting) return;
@@ -868,7 +879,7 @@ $('exgo').onclick = async () => {
     await loadScript('lame.min.js');
     const { a, b, part } = exportRange();
     const voice = $('exvoice').value, speed = +$('exspeed').value, t0 = Date.now();
-    $('exbar').hidden = false; grabLock();
+    $('exbar').hidden = false; grabLock(); $('exhide').hidden = false;
     // The same pipeline as locked listening: batched calls, even loudness, punctuation pauses.
     const seg = await renderSegment({
       SP, a, b, paraEnd, job, Mp3Encoder: globalThis.lamejs.Mp3Encoder,
@@ -876,7 +887,8 @@ $('exgo').onclick = async () => {
       onProgress: (doneN, total) => {
         const mins = Math.ceil((Date.now() - t0) / doneN * (total - doneN) / 60000);
         $('exbar').firstElementChild.style.width = (100 * doneN / total) + '%';
-        $('exstatus').textContent = `Rendering sentence ${doneN} of ${total}${doneN > 3 ? ` · about ${mins} min left` : ''}`;
+        exBadge(Math.floor(100 * doneN / total));
+        $('exstatus').textContent = `Rendering sentence ${doneN} of ${total}${doneN > 3 ? ` · about ${mins} min left` : ''} · keep this tab open; you can hide this`;
       },
     });
     download(`${safeName(doc.title)}${part}.mp3`, seg.blob, 'audio/mpeg');
@@ -885,7 +897,7 @@ $('exgo').onclick = async () => {
   } catch (e) {
     $('exstatus').textContent = e.message === 'cancelled' ? 'Export cancelled.' : 'Export failed: ' + e.message;
   }
-  exporting = null; releaseLock();
+  exporting = null; releaseLock(); exBadge(null); $('exhide').hidden = true;
   $('exgo').hidden = false; $('exgo').textContent = 'Export again'; $('excancel').textContent = 'Close';
 };
 // ---------- locked listening (web): prepared audio that plays with the phone locked ----------

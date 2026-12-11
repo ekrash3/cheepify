@@ -4,6 +4,8 @@ import AVFoundation
 import MediaPlayer
 import Capacitor
 import SwiftLAME
+import BackgroundTasks
+import UserNotifications
 
 /// Native playback for Cheepify. JS hands over the whole sentence queue once per reading,
 /// and this plugin reads it continuously, so it keeps going after the phone locks and
@@ -76,6 +78,8 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     // Export
     private var exportSynth: AVSpeechSynthesizer?
     private var exportCancelled = false
+    private var exportExpired = false
+    private var exportKeep: ExportKeepAlive?
     private var abortRender: (() -> Void)?
 
     // Audio session work (setCategory, setActive) can block for a while, so it runs off the main thread.
@@ -686,32 +690,73 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             guard start < end else { call.reject("Nothing to export."); return }
             let list = Array(self.sentences[start..<end])
             let ends = Set(self.paraEnds.filter { $0 >= start && $0 < end }.map { $0 - start })
+            let reading = self.readingId
             self.exportCancelled = false
-            // Keep the screen awake, and say so if Cheepify is sent to the background mid-export.
-            UIApplication.shared.isIdleTimerDisabled = true
-            var bgTask = UIBackgroundTaskIdentifier.invalid
-            bgTask = UIApplication.shared.beginBackgroundTask(withName: "cheepify-export") {
-                UIApplication.shared.endBackgroundTask(bgTask); bgTask = .invalid
+            self.exportExpired = false
+            // Keeps running in the background and with the phone locked (iOS shows its progress).
+            let keep = ExportKeepAlive()
+            self.exportKeep = keep
+            keep.onExpire = { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    self.exportExpired = true; self.exportCancelled = true
+                    self.exportSynth?.stopSpeaking(at: .immediate); self.abortRender?()
+                }
             }
-            self.exportBackgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak plugin = self] _ in
-                plugin?.notifyListeners("exportBackground", data: [:])
+            keep.start(title: "Exporting MP3", subtitle: name, total: list.count)
+            self.notifyListeners("exportMode", data: ["background": keep.continued])
+            Self.askToNotify()
+            if !keep.continued {
+                // Older iOS: only about 30 seconds in the background, so keep the screen awake and
+                // say so if Cheepify is sent to the background mid-export.
+                UIApplication.shared.isIdleTimerDisabled = true
+                self.exportBackgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak plugin = self] _ in
+                    plugin?.notifyListeners("exportBackground", data: [:])
+                }
             }
             Task { @MainActor in
+                var ok = false
                 defer {
                     UIApplication.shared.isIdleTimerDisabled = false
                     self.exportSynth = nil
                     if let o = self.exportBackgroundObserver { NotificationCenter.default.removeObserver(o); self.exportBackgroundObserver = nil }
-                    if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask) }
+                    keep.finish(success: ok)
+                    if self.exportKeep === keep { self.exportKeep = nil }
                 }
                 do {
-                    let url = try await self.render(list, paraEnds: ends, voiceId: voiceId, rate: r, name: name)
+                    let url = try await self.render(list, paraEnds: ends, voiceId: voiceId, rate: r, name: name, reading: reading, keep: keep)
+                    ok = true
                     call.resolve(["path": url.path, "name": url.lastPathComponent])
-                    self.share(url)
+                    if UIApplication.shared.applicationState == .active { self.share(url) } else {
+                        Self.notify("MP3 ready", "\(url.lastPathComponent) is in Files, On My iPhone, Cheepify.")
+                        self.shareWhenActive(url)
+                    }
                 } catch {
-                    call.reject(self.exportCancelled ? "cancelled" : error.localizedDescription)
+                    let why = self.exportExpired ? "iOS stopped the export in the background. Open Cheepify and export again; what was rendered is reused." : error.localizedDescription
+                    if !self.exportCancelled || self.exportExpired, UIApplication.shared.applicationState != .active { Self.notify("MP3 export stopped", why) }
+                    call.reject(self.exportCancelled && !self.exportExpired ? "cancelled" : why)
                 }
             }
         }
+    }
+
+    /// The share sheet for a finished export, once Cheepify is back on screen.
+    private func shareWhenActive(_ url: URL) {
+        var o: NSObjectProtocol?
+        o = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            if let o = o { NotificationCenter.default.removeObserver(o) }
+            self?.share(url)
+        }
+    }
+
+    private static func askToNotify() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    private static func notify(_ title: String, _ body: String) {
+        let c = UNMutableNotificationContent()
+        c.title = title; c.body = body; c.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "cheepify-export-\(UUID().uuidString)", content: c, trigger: nil))
     }
 
     @objc func cancelExport(_ call: CAPPluginCall) {
@@ -740,7 +785,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     }
 
     @MainActor
-    private func render(_ list: [String], paraEnds ends: Set<Int>, voiceId: String, rate r: Float, name: String) async throws -> URL {
+    private func render(_ list: [String], paraEnds ends: Set<Int>, voiceId: String, rate r: Float, name: String, reading: String, keep: ExportKeepAlive) async throws -> URL {
         let es = AVSpeechSynthesizer()
         exportSynth = es
         // Kokoro by default (same voice as playback); any device voice works too.
@@ -761,7 +806,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             if exportCancelled { throw CancellationError() }
             let buffers: [AVAudioPCMBuffer]
             if let sid = exportSid {
-                let samples = await kokoroSamples(text, sid: sid, speed: max(0.7, min(2.0, r)))
+                let samples = await kokoroSamples(text, sid: sid, speed: max(0.7, min(2.0, r)), reading: reading)
                 guard let b = AVAudioPCMBuffer(pcmFormat: kFormat, frameCapacity: AVAudioFrameCount(max(1, samples.count))) else { continue }
                 b.frameLength = AVAudioFrameCount(samples.count)
                 if !samples.isEmpty { samples.withUnsafeBufferPointer { b.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) } }
@@ -793,6 +838,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
                 }
             }
             notifyListeners("exportProgress", data: ["done": i + 1, "total": list.count])
+            keep.progress(i + 1)
             await Task.yield()
         }
         guard file != nil else { throw NSError(domain: "Cheepify", code: 1, userInfo: [NSLocalizedDescriptionKey: "The voice produced no audio."]) }
@@ -807,8 +853,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
 
     /// One sentence with Kokoro: from the playback cache when it's there, otherwise generated
     /// (on the shared queue; playback is paused) and cached.
-    private func kokoroSamples(_ text: String, sid: Int, speed: Float) async -> [Float] {
-        let reading = readingId
+    private func kokoroSamples(_ text: String, sid: Int, speed: Float, reading: String) async -> [Float] {
         return await withCheckedContinuation { cont in
             AudioCache.shared.io.async {
                 if let hit = AudioCache.shared.sentence(reading, text, sid: sid, speed: speed) { cont.resume(returning: hit); return }
@@ -930,5 +975,58 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         let cleaned = s.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || " -_".unicodeScalars.contains($0) }
         let t = String(String.UnicodeScalarView(cleaned)).trimmingCharacters(in: .whitespaces)
         return t.isEmpty ? "reading" : String(t.prefix(80))
+    }
+}
+
+
+/// Lets an MP3 export keep running with Cheepify in the background or the phone locked. On iOS 26
+/// and later it's a continued-processing task: the user started it, iOS shows its progress on the
+/// Lock Screen, and it runs to the end unless iOS needs the resources back. Earlier iOS only allows
+/// about 30 seconds in the background.
+final class ExportKeepAlive {
+    var onExpire: (() -> Void)?
+    /// A continued-processing task was accepted, so the export can leave the screen.
+    private(set) var continued = false
+    private var bgTask = UIBackgroundTaskIdentifier.invalid
+    private var task: AnyObject?
+    private var total: Int64 = 1
+    private var done: Int64 = 0
+
+    func start(title: String, subtitle: String, total: Int) {
+        self.total = Int64(max(1, total))
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "cheepify-export") { [weak self] in self?.endShortTask() }
+        guard #available(iOS 26.0, *) else { return }
+        let id = "\(Bundle.main.bundleIdentifier ?? "com.ekrash.cheepify").export.\(UUID().uuidString)"
+        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { [weak self] t in
+            guard let self = self, let t = t as? BGContinuedProcessingTask else { t.setTaskCompleted(success: false); return }
+            self.task = t
+            t.progress.totalUnitCount = self.total
+            t.progress.completedUnitCount = self.done
+            t.expirationHandler = { [weak self] in self?.onExpire?() }
+        }
+        guard registered else { CAPLogShim.log("Background export: couldn't register the task"); return }
+        let req = BGContinuedProcessingTaskRequest(identifier: id, title: title, subtitle: subtitle)
+        req.strategy = .fail
+        do {
+            try BGTaskScheduler.shared.submit(req)
+            continued = true
+        } catch {
+            CAPLogShim.log("Background export not available: \(error.localizedDescription)")
+        }
+    }
+
+    func progress(_ n: Int) {
+        done = Int64(n)
+        if #available(iOS 26.0, *), let t = task as? BGContinuedProcessingTask { t.progress.completedUnitCount = done }
+    }
+
+    func finish(success: Bool) {
+        if #available(iOS 26.0, *), let t = task as? BGContinuedProcessingTask { t.setTaskCompleted(success: success) }
+        task = nil
+        endShortTask()
+    }
+
+    private func endShortTask() {
+        if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask); bgTask = .invalid }
     }
 }
