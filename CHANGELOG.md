@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.5 (2026-12-24)
+
+- Security: PDF.js no longer evaluates code from fonts in a PDF (CVE-2024-4367).
+
 ## 1.2.4 (2026-12-09)
 
 - Readings added before the latest reading fixes update themselves: after a library sync, each one with its original file in the library folder is read again in the background (one at a time, never the one that's open), keeping its place and notes. Settings shows the progress.

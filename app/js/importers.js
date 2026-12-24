@@ -77,7 +77,10 @@ async function readPdf(file, o, status) {
   await loadScript('pdf.min.js');
   const lib = globalThis.pdfjsLib;
   lib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.js', import.meta.url).href;
-  const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const pdf = await lib.getDocument({
+    data: new Uint8Array(await file.arrayBuffer()),
+    isEvalSupported: false, // CVE-2024-4367: a crafted font could run code in this pdf.js version
+  }).promise;
   const { pages, extras, blocks } = await pdfPages(pdf, status);
 
   // Headings: the PDF's own outline (bookmarks) when it has one, otherwise lines set larger than the body.
