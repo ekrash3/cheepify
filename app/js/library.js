@@ -10,6 +10,8 @@
 
 export const FORMAT = 2;  // 1: everything under Readings/. 2: one folder per Cheepify folder.
 export const DOC_EXT = /\.(pdf|epub|docx|html?|txt|md)$/i;
+// A reading's kept original can also be a photo or screenshot (read with text recognition).
+const ORIG_EXT = /\.(pdf|epub|docx|html?|txt|md|jpe?g|png|heic|webp)$/i;
 
 // What a directory's listing says it is: 'reading' (has reading.json), { original } (a reading's
 // directory without reading.json: still syncing, or made by hand; `original` names its original
@@ -17,7 +19,7 @@ export const DOC_EXT = /\.(pdf|epub|docx|html?|txt|md)$/i;
 export function readingDir(sub) {
   const names = sub.filter(x => !x.dir).map(x => x.name);
   if (names.includes('reading.json')) return 'reading';
-  const orig = names.find(n => /^original\./i.test(n) && DOC_EXT.test(n));
+  const orig = names.find(n => /^original\./i.test(n) && ORIG_EXT.test(n));
   const parts = ['state.json', 'notes.md', 'notes.json'].some(n => names.includes(n));
   if (!orig && !parts) return null;
   return { original: orig && !parts && !sub.some(x => x.dir) ? orig : '' };
@@ -403,7 +405,7 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
   async function readOriginal(id) {
     const m = await linked(id);
     if (!m) return null;
-    const name = (await fs.list(m.dir)).map(e => e.name).find(n => !n.dir && /^original\./i.test(n) && DOC_EXT.test(n));
+    const name = (await fs.list(m.dir)).map(e => e.name).find(n => !n.dir && /^original\./i.test(n) && ORIG_EXT.test(n));
     const bytes = name && await fs.readBytes(`${m.dir}/${name}`);
     return bytes ? { name, bytes } : null;
   }

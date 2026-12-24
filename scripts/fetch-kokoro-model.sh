@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Downloads the Kokoro voice model that the iPhone app bundles, into ios/App/App/kokoro/.
 # Model: kokoro-int8-multi-lang-v1_0 from sherpa-onnx's tts-models release (Apache-2.0).
-# Only the English parts are kept: the model, voices, tokens, the US lexicon and the
-# English espeak-ng dictionary (used for words the lexicon doesn't know). About 149 MB.
+# Only the English parts are kept: the model, voices, tokens and the US word list. The archive's
+# espeak-ng data is GPL and is left out; words not in the list are handled by ios/App/App/G2P.
 set -euo pipefail
 
 NAME=kokoro-int8-multi-lang-v1_0
@@ -27,6 +27,4 @@ SRC="$TMP/$NAME"
 rm -rf "$DEST"
 mkdir -p "$DEST"
 cp "$SRC/model.int8.onnx" "$SRC/voices.bin" "$SRC/tokens.txt" "$SRC/lexicon-us-en.txt" "$SRC/LICENSE" "$DEST/"
-cp -R "$SRC/espeak-ng-data" "$DEST/"
-find "$DEST/espeak-ng-data" -maxdepth 1 -name '*_dict' ! -name en_dict -delete
 echo "Kokoro model ready in $DEST ($(du -sh "$DEST" | cut -f1))"

@@ -3,7 +3,6 @@ import UIKit
 import AVFoundation
 import MediaPlayer
 import Capacitor
-import SwiftLAME
 import BackgroundTasks
 import UserNotifications
 
@@ -27,6 +26,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         CAPPluginMethod(name: "clearSleep", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "state", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "exportAudio", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "recognizeText", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancelExport", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saveFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeReading", returnType: CAPPluginReturnPromise),
@@ -679,7 +679,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
 
     // MARK: - Export
 
-    /// Renders sentences [start, end) to an MP3 in Documents, then opens the share sheet.
+    /// Renders sentences [start, end) to an M4A in Documents, then opens the share sheet.
     @objc func exportAudio(_ call: CAPPluginCall) {
         let start = call.getInt("start") ?? 0
         let voiceId = call.getString("voiceId") ?? ""
@@ -703,7 +703,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
                     self.exportSynth?.stopSpeaking(at: .immediate); self.abortRender?()
                 }
             }
-            keep.start(title: "Exporting MP3", subtitle: name, total: list.count)
+            keep.start(title: "Saving audio", subtitle: name, total: list.count)
             self.notifyListeners("exportMode", data: ["background": keep.continued])
             Self.askToNotify()
             if !keep.continued {
@@ -728,12 +728,12 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
                     ok = true
                     call.resolve(["path": url.path, "name": url.lastPathComponent])
                     if UIApplication.shared.applicationState == .active { self.share(url) } else {
-                        Self.notify("MP3 ready", "\(url.lastPathComponent) is in Files, On My iPhone, Cheepify.")
+                        Self.notify("Audio ready", "\(url.lastPathComponent) is in Files, On My iPhone, Cheepify.")
                         self.shareWhenActive(url)
                     }
                 } catch {
                     let why = self.exportExpired ? "iOS stopped the export in the background. Open Cheepify and export again; what was rendered is reused." : error.localizedDescription
-                    if !self.exportCancelled || self.exportExpired, UIApplication.shared.applicationState != .active { Self.notify("MP3 export stopped", why) }
+                    if !self.exportCancelled || self.exportExpired, UIApplication.shared.applicationState != .active { Self.notify("Audio export stopped", why) }
                     call.reject(self.exportCancelled && !self.exportExpired ? "cancelled" : why)
                 }
             }
@@ -844,11 +844,32 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         guard file != nil else { throw NSError(domain: "Cheepify", code: 1, userInfo: [NSLocalizedDescriptionKey: "The voice produced no audio."]) }
         file = nil  // close it before encoding
 
-        let out = try Self.documents().appendingPathComponent(name + ".mp3")
-        try? FileManager.default.removeItem(at: out)  // the encoder appends
-        let encoder = try SwiftLameEncoder(sourceUrl: tmp, configuration: LameConfiguration(bitrateMode: .constant(64), quality: .standard), destinationUrl: out)
-        try await encoder.encode(priority: .userInitiated)
+        let out = try Self.documents().appendingPathComponent(name + ".m4a")
+        try await Task.detached(priority: .userInitiated) { try Self.encodeAAC(from: tmp, to: out) }.value
         return out
+    }
+
+    /// PCM to AAC in an .m4a with Apple's own encoder. Written beside the target, then moved, so a
+    /// stopped export never leaves half a file under the reading's name.
+    static func encodeAAC(from src: URL, to dst: URL) throws {
+        let part = dst.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: part) }
+        do {
+            let input = try AVAudioFile(forReading: src)
+            let fmt = input.processingFormat
+            let output = try AVAudioFile(forWriting: part, settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: fmt.sampleRate, AVNumberOfChannelsKey: 1,
+                AVEncoderBitRateKey: fmt.sampleRate >= 22050 ? 48000 : 24000,
+            ], commonFormat: fmt.commonFormat, interleaved: fmt.isInterleaved)
+            guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 32768) else { throw CocoaError(.fileWriteUnknown) }
+            while input.framePosition < input.length {
+                try input.read(into: buf)
+                if buf.frameLength == 0 { break }
+                try output.write(from: buf)
+            }
+        }  // closes the file, which writes its index
+        try? FileManager.default.removeItem(at: dst)
+        try FileManager.default.moveItem(at: part, to: dst)
     }
 
     /// One sentence with Kokoro: from the playback cache when it's there, otherwise generated
@@ -979,7 +1000,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
 }
 
 
-/// Lets an MP3 export keep running with Cheepify in the background or the phone locked. On iOS 26
+/// Lets an audio export keep running with Cheepify in the background or the phone locked. On iOS 26
 /// and later it's a continued-processing task: the user started it, iOS shows its progress on the
 /// Lock Screen, and it runs to the end unless iOS needs the resources back. Earlier iOS only allows
 /// about 30 seconds in the background.

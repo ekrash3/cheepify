@@ -13,17 +13,23 @@
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
+		C4EE5D312F00000100CEE001 /* g2p-model in Resources */ = {isa = PBXBuildFile; fileRef = C4EE5D302F00000100CEE001 /* g2p-model */; };
 		C4EE5D022F00000100CEE001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C4EE5D012F00000100CEE001 /* PrivacyInfo.xcprivacy */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9575E845302683A8004C1ED7 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E844302683A6004C1ED7 /* App.swift */; };
 		9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E846302683BC004C1ED7 /* CapacitorView.swift */; };
 		9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D5004C1ED7 /* SceneDelegate.swift */; };
 		C4EE5B022F00000100CEE001 /* CheepifySpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5B012F00000100CEE001 /* CheepifySpeech.swift */; };
-		C4EE5B052F00000100CEE001 /* SwiftLAME in Frameworks */ = {isa = PBXBuildFile; productRef = C4EE5B042F00000100CEE001 /* SwiftLAME */; };
 		C4EE5B122F00000100CEE001 /* CheepifyKokoro.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5B112F00000100CEE001 /* CheepifyKokoro.swift */; };
 		C4EE5B142F00000100CEE001 /* kokoro in Resources */ = {isa = PBXBuildFile; fileRef = C4EE5B132F00000100CEE001 /* kokoro */; };
 		C4EE5B172F00000100CEE001 /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; productRef = C4EE5B162F00000100CEE001 /* sherpa-onnx */; };
 		C4EE5C022F00000100CEE001 /* CheepifyImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C012F00000100CEE001 /* CheepifyImport.swift */; };
+		C4EE5D112F00000100CEE001 /* CheepifyOCR.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5D102F00000100CEE001 /* CheepifyOCR.swift */; };
+		C4EE5D132F00000100CEE001 /* EnglishG2P.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5D122F00000100CEE001 /* EnglishG2P.swift */; };
+		C4EE5D152F00000100CEE001 /* BARTG2P.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5D142F00000100CEE001 /* BARTG2P.swift */; };
+		C4EE5D172F00000100CEE001 /* BARTG2PError.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5D162F00000100CEE001 /* BARTG2PError.swift */; };
+		C4EE5D192F00000100CEE001 /* NeuralReranker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5D182F00000100CEE001 /* NeuralReranker.swift */; };
+		C4EE5D1B2F00000100CEE001 /* SafetensorsLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5D1A2F00000100CEE001 /* SafetensorsLoader.swift */; };
 		C4EE5C1B2F00000100CEE001 /* CheepifyLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C1A2F00000100CEE001 /* CheepifyLibrary.swift */; };
 		C4EE5C042F00000100CEE001 /* InboxShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C032F00000100CEE001 /* InboxShared.swift */; };
 		C4EE5C052F00000100CEE001 /* InboxShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C032F00000100CEE001 /* InboxShared.swift */; };
@@ -40,6 +46,7 @@
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		C4EE5D302F00000100CEE001 /* g2p-model */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "g2p-model"; sourceTree = "<group>"; };
 		C4EE5D012F00000100CEE001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		9575E844302683A6004C1ED7 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
@@ -49,6 +56,12 @@
 		C4EE5B112F00000100CEE001 /* CheepifyKokoro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifyKokoro.swift; sourceTree = "<group>"; };
 		C4EE5B132F00000100CEE001 /* kokoro */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kokoro; sourceTree = "<group>"; };
 		C4EE5C012F00000100CEE001 /* CheepifyImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifyImport.swift; sourceTree = "<group>"; };
+		C4EE5D102F00000100CEE001 /* CheepifyOCR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CheepifyOCR.swift; path = CheepifyOCR.swift; sourceTree = "<group>"; };
+		C4EE5D122F00000100CEE001 /* EnglishG2P.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EnglishG2P.swift; path = G2P/EnglishG2P.swift; sourceTree = "<group>"; };
+		C4EE5D142F00000100CEE001 /* BARTG2P.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BARTG2P.swift; path = G2P/BARTG2P.swift; sourceTree = "<group>"; };
+		C4EE5D162F00000100CEE001 /* BARTG2PError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BARTG2PError.swift; path = G2P/BARTG2PError.swift; sourceTree = "<group>"; };
+		C4EE5D182F00000100CEE001 /* NeuralReranker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NeuralReranker.swift; path = G2P/NeuralReranker.swift; sourceTree = "<group>"; };
+		C4EE5D1A2F00000100CEE001 /* SafetensorsLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SafetensorsLoader.swift; path = G2P/SafetensorsLoader.swift; sourceTree = "<group>"; };
 		C4EE5C1A2F00000100CEE001 /* CheepifyLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifyLibrary.swift; sourceTree = "<group>"; };
 		C4EE5C0A2F00000100CEE001 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		C4EE5C032F00000100CEE001 /* InboxShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxShared.swift; sourceTree = "<group>"; };
@@ -64,7 +77,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */,
-				C4EE5B052F00000100CEE001 /* SwiftLAME in Frameworks */,
 				C4EE5B172F00000100CEE001 /* sherpa-onnx in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -106,6 +118,12 @@
 				C4EE5B012F00000100CEE001 /* CheepifySpeech.swift */,
 				C4EE5B112F00000100CEE001 /* CheepifyKokoro.swift */,
 				C4EE5C012F00000100CEE001 /* CheepifyImport.swift */,
+				C4EE5D102F00000100CEE001 /* CheepifyOCR.swift */,
+				C4EE5D122F00000100CEE001 /* EnglishG2P.swift */,
+				C4EE5D142F00000100CEE001 /* BARTG2P.swift */,
+				C4EE5D162F00000100CEE001 /* BARTG2PError.swift */,
+				C4EE5D182F00000100CEE001 /* NeuralReranker.swift */,
+				C4EE5D1A2F00000100CEE001 /* SafetensorsLoader.swift */,
 				C4EE5C1A2F00000100CEE001 /* CheepifyLibrary.swift */,
 				C4EE5C0A2F00000100CEE001 /* App.entitlements */,
 				C4EE5B132F00000100CEE001 /* kokoro */,
@@ -116,6 +134,7 @@
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
 				2FAD9762203C412B000D30F8 /* config.xml */,
+				C4EE5D302F00000100CEE001 /* g2p-model */,
 				C4EE5D012F00000100CEE001 /* PrivacyInfo.xcprivacy */,
 				50B271D01FEDC1A000F3C39B /* public */,
 			);
@@ -153,7 +172,6 @@
 			name = App;
 			packageProductDependencies = (
 				4D22ABE82AF431CB00220026 /* CapApp-SPM */,
-				C4EE5B042F00000100CEE001 /* SwiftLAME */,
 				C4EE5B162F00000100CEE001 /* sherpa-onnx */,
 			);
 			productName = App;
@@ -204,7 +222,6 @@
 			mainGroup = 504EC2FB1FED79650016851F;
 			packageReferences = (
 				D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */,
-				C4EE5B032F00000100CEE001 /* XCRemoteSwiftPackageReference "SwiftLAME" */,
 				C4EE5B152F00000100CEE001 /* XCRemoteSwiftPackageReference "sherpa-onnx" */,
 			);
 			productRefGroup = 504EC3051FED79650016851F /* Products */;
@@ -223,6 +240,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
+				C4EE5D312F00000100CEE001 /* g2p-model in Resources */,
 				C4EE5D022F00000100CEE001 /* PrivacyInfo.xcprivacy in Resources */,
 				50B271D11FEDC1A000F3C39B /* public in Resources */,
 				C4EE5B142F00000100CEE001 /* kokoro in Resources */,
@@ -253,6 +271,12 @@
 				C4EE5B022F00000100CEE001 /* CheepifySpeech.swift in Sources */,
 				C4EE5B122F00000100CEE001 /* CheepifyKokoro.swift in Sources */,
 				C4EE5C022F00000100CEE001 /* CheepifyImport.swift in Sources */,
+				C4EE5D112F00000100CEE001 /* CheepifyOCR.swift in Sources */,
+				C4EE5D132F00000100CEE001 /* EnglishG2P.swift in Sources */,
+				C4EE5D152F00000100CEE001 /* BARTG2P.swift in Sources */,
+				C4EE5D172F00000100CEE001 /* BARTG2PError.swift in Sources */,
+				C4EE5D192F00000100CEE001 /* NeuralReranker.swift in Sources */,
+				C4EE5D1B2F00000100CEE001 /* SafetensorsLoader.swift in Sources */,
 				C4EE5C1B2F00000100CEE001 /* CheepifyLibrary.swift in Sources */,
 				C4EE5C042F00000100CEE001 /* InboxShared.swift in Sources */,
 			);
@@ -560,20 +584,12 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		C4EE5B032F00000100CEE001 /* XCRemoteSwiftPackageReference "SwiftLAME" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/hidden-spectrum/SwiftLAME";
-			requirement = {
-				kind = revision;
-				revision = e8256a8151594f47f103c742f684253c6c44871d;
-			};
-		};
 		C4EE5B152F00000100CEE001 /* XCRemoteSwiftPackageReference "sherpa-onnx" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/k2-fsa/sherpa-onnx";
 			requirement = {
 				kind = exactVersion;
-				version = 1.13.8;
+				version = 2.0.4;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -583,11 +599,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */;
 			productName = "CapApp-SPM";
-		};
-		C4EE5B042F00000100CEE001 /* SwiftLAME */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = C4EE5B032F00000100CEE001 /* XCRemoteSwiftPackageReference "SwiftLAME" */;
-			productName = SwiftLAME;
 		};
 		C4EE5B162F00000100CEE001 /* sherpa-onnx */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -238,3 +238,5 @@ article.noskip .sk{display:none}
 
 /* Reduced motion turns animations off everywhere. */
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition-duration:0s!important;scroll-behavior:auto!important}}
+
+pre.lic{white-space:pre-wrap;font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere}

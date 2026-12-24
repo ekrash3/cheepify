@@ -45,6 +45,8 @@ final class KokoroEngine {
     var onStatus: (() -> Void)?
 
     private var tts: SherpaOnnxOfflineTtsWrapper?
+    /// Text to phonemes. Stays loaded when the model is released; used only on `queue`.
+    private var g2p: EnglishG2P?
     private(set) var threads = 0
     /// Seconds of generation per second of audio: recent average, and the last sentence.
     private(set) var rtf: Double = 0
@@ -61,6 +63,8 @@ final class KokoroEngine {
                 self.finish(nil, error: "the model isn't in this build (run npm run ios, then build again)")
                 return
             }
+            self.g2p = EnglishG2P(lexicon: dir.appendingPathComponent("lexicon-us-en.txt"), names: BARTG2P.resource("names.txt"), bart: BARTG2P.fromBundle())
+            guard let g2p = self.g2p else { self.finish(nil, error: "the pronunciation list isn't in this build"); return }
             // Thread count: measured once per phone and app build, then remembered.
             let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
             let key = "\(Self.threadsKey).\(build)"
@@ -71,10 +75,10 @@ final class KokoroEngine {
                 for n in [2, 3, 4] {
                     autoreleasepool {
                         guard let t = Self.make(dir, threads: n) else { return }
-                        _ = t.generate(text: "Hello.", sid: 3, speed: 1)  // warm-up
+                        _ = Self.speak(t, g2p.phonemes("Hello."), sid: 3, speed: 1)  // warm-up
                         let t0 = CFAbsoluteTimeGetCurrent()
-                        let a = t.generate(text: "The quick brown fox jumps over the lazy dog, and then it rests a while.", sid: 3, speed: 1)
-                        let r = (CFAbsoluteTimeGetCurrent() - t0) / max(0.1, Double(a.n) / Self.sampleRate)
+                        let a = Self.speak(t, g2p.phonemes("The quick brown fox jumps over the lazy dog, and then it rests a while."), sid: 3, speed: 1)
+                        let r = (CFAbsoluteTimeGetCurrent() - t0) / max(0.1, Double(a.count) / Self.sampleRate)
                         CAPLogShim.log(String(format: "Kokoro benchmark: %d threads, RTF %.2f", n, r))
                         if best == nil || r < best!.rtf { best = (n, r) }
                     }
@@ -82,7 +86,7 @@ final class KokoroEngine {
             }
             let n = saved > 0 ? saved : (best?.threads ?? 0)
             guard n > 0, let t = Self.make(dir, threads: n) else { self.finish(nil, error: "the model failed to load"); return }
-            _ = t.generate(text: "Hello.", sid: 3, speed: 1)  // warm-up
+            _ = Self.speak(t, g2p.phonemes("Hello."), sid: 3, speed: 1)  // warm-up
             UserDefaults.standard.set(n, forKey: key)
             self.threads = n
             self.finish(t, error: "")
@@ -94,11 +98,19 @@ final class KokoroEngine {
         let p = { (f: String) in dir.appendingPathComponent(f).path }
         let kokoro = sherpaOnnxOfflineTtsKokoroModelConfig(
             model: p("model.int8.onnx"), voices: p("voices.bin"), tokens: p("tokens.txt"),
-            dataDir: p("espeak-ng-data"), lexicon: p("lexicon-us-en.txt"))
+            lexicon: p("lexicon-us-en.txt"))
         let model = sherpaOnnxOfflineTtsModelConfig(kokoro: kokoro, numThreads: threads, debug: 0)
         var config = sherpaOnnxOfflineTtsConfig(model: model)
         let t = SherpaOnnxOfflineTtsWrapper(config: &config)
         return t.tts != nil && t.sampleRate > 0 ? t : nil
+    }
+
+    /// Kokoro says exactly these phonemes. sherpa-onnx's own text path would skip words that aren't
+    /// in its list, so text never goes to it directly.
+    private static func speak(_ t: SherpaOnnxOfflineTtsWrapper, _ phonemes: String, sid: Int, speed: Float) -> [Float] {
+        guard !phonemes.isEmpty else { return [] }
+        let c = SherpaOnnxGenerationConfigSwift(speed: speed, sid: sid, phonemeCodepoints: [phonemes.unicodeScalars.map { Int32($0.value) }])
+        return t.generateWithConfig(text: phonemes, config: c, callback: nil, arg: nil).samples
     }
 
     private func finish(_ t: SherpaOnnxOfflineTtsWrapper?, error: String) {
@@ -127,9 +139,9 @@ final class KokoroEngine {
             tts = Self.make(dir, threads: threads)
             unloaded = tts == nil
         }
-        guard let tts = tts else { return [] }
+        guard let tts = tts, let g2p = g2p else { return [] }
         let t0 = CFAbsoluteTimeGetCurrent()
-        let samples = Loudness.apply(tts.generate(text: text, sid: sid, speed: max(0.7, min(2.0, speed))).samples)
+        let samples = Loudness.apply(Self.speak(tts, g2p.phonemes(text), sid: sid, speed: max(0.7, min(2.0, speed))))
         let audio = Double(samples.count) / Self.sampleRate
         if audio > 0.3 {
             let r = (CFAbsoluteTimeGetCurrent() - t0) / audio
@@ -192,8 +204,8 @@ final class AudioCache {
     }
 
     static func key(_ text: String, sid: Int, speed: Float) -> String {
-        // "v4": audio made with loudness normalization (older cached audio used a fixed boost).
-        let d = SHA256.hash(data: Data("v4|\(sid)|\(String(format: "%.2f", speed))|\(text)".utf8))
+        // "v5": audio made with EnglishG2P's pronunciations (v4 used espeak-ng for unlisted words).
+        let d = SHA256.hash(data: Data("v5|\(sid)|\(String(format: "%.2f", speed))|\(text)".utf8))
         return d.prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 

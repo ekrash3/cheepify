@@ -5,6 +5,31 @@ import { fromPdfItem, layoutPage, classifyLines, fragments, stripLineNumbers } f
 import { blockLayout, isOcrText } from './pdf-blocks.js';
 import { ocrCleanup, loadWords } from './ocr-fix.js';
 
+// Text recognition for pages that are only a picture: async canvas => [{ s, x, y, w, h }] in
+// fractions of the page from its top left. The iPhone app sets it (Apple's, on the phone).
+let recognize = null;
+export const setRecognizer = f => { recognize = f; };
+export const canRecognize = () => !!recognize;
+
+const OCR_PX = 2200; // long side of the picture sent to the recognizer
+async function ocrItems(page) {
+  const [x0, y0, x1, y1] = page.view, W = x1 - x0, H = y1 - y0;
+  const viewport = page.getViewport({ scale: OCR_PX / Math.max(W, H) });
+  const c = document.createElement('canvas');
+  c.width = Math.round(viewport.width); c.height = Math.round(viewport.height);
+  const canvasContext = c.getContext('2d');
+  canvasContext.fillStyle = '#fff'; canvasContext.fillRect(0, 0, c.width, c.height);
+  try {
+    await page.render({ canvasContext, viewport }).promise;
+    return ocrToItems(await recognize(c), W, H);
+  } finally { c.width = c.height = 0; } // iPhones free canvas memory late otherwise
+}
+// Recognized lines as layout items: the box holds ascenders and descenders, so the type size is
+// about four fifths of it and the baseline sits a fifth above its bottom.
+export function ocrToItems(lines, W, H) {
+  return lines.filter(l => l.s && l.s.trim()).map(l => ({ s: l.s, x: l.x * W, y: H * (1 - l.y - l.h * 0.8), w: l.w * W, h: l.h * H * 0.8, rot: l.h * H > l.w * W * 1.5 && l.s.length > 3, font: 'ocr' }));
+}
+
 const loaded = {};
 export function loadScript(name) {
   const src = new URL('../vendor/' + name, import.meta.url).href;
@@ -36,14 +61,19 @@ export async function pdfPages(pdf, status = () => {}) {
     if (page === LATE) throw STUCK();
     const tc = await within(page.getTextContent(), 30000);
     if (tc === LATE) throw STUCK();
-    const items = tc.items.filter(it => 'str' in it).map(it => fromPdfItem(it, tc.styles));
+    let items = tc.items.filter(it => 'str' in it).map(it => fromPdfItem(it, tc.styles));
     if (items.some(i => i.s.trim())) { if (isOcrText(tc.styles)) ocr++; else real++; }
+    else if (recognize) {
+      status(`Recognizing the text on page ${n} of ${pdf.numPages}…`);
+      items = await ocrItems(page);
+      if (items.length) ocr++;
+    }
     const { lines, margin, linenums } = layoutPage(items, { width: page.view[2] - page.view[0] });
     pages.push(lines);
     raw.push(items);
     extras.push({ margin, linenums, view: page.view });
   }
-  if (!pages.some(l => l.length)) throw new Error('This PDF has no text layer (it looks like a scan). Run it through OCR first.');
+  if (!pages.some(l => l.length)) throw new Error(recognize ? 'No readable text was found on these pages.' : 'This PDF is a scan with no text in it. The iPhone app can read these; here, run it through text recognition (OCR) first.');
   // A scan with an OCR text layer: lay it out by blocks (pdf-blocks.js), which knows sidebars,
   // pull quotes, exhibits, covers and ad pages from geometry alone.
   if (ocr > real) {
@@ -81,6 +111,24 @@ async function readPdf(file, o, status) {
     data: new Uint8Array(await file.arrayBuffer()),
     isEvalSupported: false, // CVE-2024-4367: a crafted font could run code in this pdf.js version
   }).promise;
+  return readPages(pdf, o, status);
+}
+
+// A photo or screenshot, read as a one-page scan.
+async function readImage(file, o, status) {
+  if (!recognize) throw new Error('Reading text from pictures works in the iPhone app.');
+  status('Reading the picture…');
+  const img = await createImageBitmap(file);
+  const view = [0, 0, 612, 612 * img.height / img.width];
+  const page = {
+    view, getTextContent: async () => ({ items: [], styles: {} }),
+    getViewport: ({ scale }) => ({ width: view[2] * scale, height: view[3] * scale }),
+    render: ({ canvasContext: c, viewport: v }) => ({ promise: Promise.resolve(c.drawImage(img, 0, 0, v.width, v.height)) }),
+  };
+  return readPages({ numPages: 1, getPage: async () => page, getOutline: async () => null, getMetadata: async () => ({ info: {} }) }, o, status);
+}
+
+async function readPages(pdf, o, status) {
   const { pages, extras, blocks } = await pdfPages(pdf, status);
 
   // Headings: the PDF's own outline (bookmarks) when it has one, otherwise lines set larger than the body.
@@ -347,6 +395,7 @@ export async function readPage(html, url, o, title = '') {
 export async function readFile(file, o, status = () => {}) {
   let title = file.name.replace(/\.[^.]+$/, ''), paras, note = '', docTitle = '';
   if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') ({ paras, note, title: docTitle } = await readPdf(file, o, status));
+  else if (/^image\//.test(file.type) || /\.(jpe?g|png|heic|webp|tiff?)$/i.test(file.name)) ({ paras, note } = await readImage(file, o, status));
   else if (/\.epub$/i.test(file.name)) { const r = await readEpub(file, status); paras = r.paras; if (r.title) title = r.title; }
   else if (/\.docx$/i.test(file.name)) paras = await readDocx(file, status);
   else if (/\.x?html?$/i.test(file.name)) paras = htmlParas(await file.text());

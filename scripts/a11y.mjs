@@ -36,6 +36,7 @@ for (const [label, type] of [['chromium', chromium], ['webkit', webkit]]) for (c
   await p.$eval('#back', e => e.click());
   await p.$eval('#gonb', e => e.click()); await audit('notebook');
   await p.goto(url + '/app/privacy.html'); await audit('privacy');
+  await p.goto(url + '/app/credits.html'); await audit('credits');
   await b.close();
 }
 server.close();

@@ -100,3 +100,9 @@ test('line numbers in the margin are removed', () => {
   assert.equal(r.text, '1 2 3 4 5 6 7 8 9 10');
   assert.equal(r.items.length, 10);
 });
+
+test('recognized lines become layout items in page units, baseline up', async () => {
+  const { ocrToItems } = await import('../app/js/importers.js');
+  const [a, b] = ocrToItems([{ s: 'Top line', x: 0.1, y: 0.1, w: 0.5, h: 0.02 }, { s: 'Below', x: 0.1, y: 0.5, w: 0.2, h: 0.02 }, { s: ' ', x: 0, y: 0, w: 0, h: 0 }], 600, 800);
+  assert.equal(a.x, 60); assert.equal(a.w, 300); assert.ok(a.y > b.y); assert.ok(Math.abs(a.h - 12.8) < 0.01); assert.equal(a.rot, false);
+});

@@ -1,5 +1,5 @@
 import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure, inferOutline, outlineAt, includeSkips, excludeSentences, likeSentences, SKIP_LABEL, skipTarget } from './text.js';
-import { readFile, readPage, loadScript } from './importers.js';
+import { setRecognizer, readFile, readPage, loadScript } from './importers.js';
 import { SAMPLE_TITLE, SAMPLE_TEXT } from './sample.js';
 import { speakable, applyPronunciations } from './speak.js';
 import * as store from './store.js';
@@ -634,6 +634,13 @@ const dev = createDeviceEngine(hooks);
 const kok = kokoroSupported() && !NATIVE ? createKokoroEngine(hooks) : null;
 const natp = NATIVE ? await nativePlugins().catch(e => { console.error(e); return null; }) : null;
 const nat = natp ? createNativeEngine(natp.speech, hooks) : null;
+if (nat) {
+  // Scans and photos: the phone recognizes the text (CheepifyOCR.swift), the web code lays it out.
+  setRecognizer(async canvas => (await natp.speech.recognizeText({ image: canvas.toDataURL('image/jpeg', 0.85).split(',')[1] })).lines);
+  $('file').accept += ',image/*';
+}
+// The iPhone app saves .m4a with Apple's encoder; the web saves .mp3.
+const FMT = nat ? 'Audio' : 'MP3';
 // Phone and tablet browsers (not the iPhone app): the natural voice runs about four times slower
 // than speech there, so it only plays live where a benchmark on this device says it keeps up
 // (RTF below LIVE_RTF). Elsewhere it works through Locked listening (prepared ahead). Computers
@@ -791,6 +798,7 @@ $('sleepoff').onclick = clearSleep;
 // ---------- MP3 export (Kokoro) ----------
 let exporting = null;
 if (kok || nat) $('expbtn').hidden = false;
+if (nat) { $('exh').textContent = 'Save as audio'; $('expbtn').title = 'Save as audio'; $('expbtn').innerHTML = 'Audio<span class="sr-only"> export</span>'; }
 $('exvoice').innerHTML = KOKORO_VOICES.map(([id, n, a]) => `<option value="${id}">${n} · ${a}</option>`).join('');
 $('expbtn').onclick = () => {
   if (exporting) { $('expsheet').hidden = false; return; }   // reopened mid-export: just show progress
@@ -800,7 +808,7 @@ $('expbtn').onclick = () => {
     // Same speed as playback, to the nearest option.
     const opts = [...$('exspeed').options].map(o => +o.value);
     $('exspeed').value = String(opts.reduce((a, b) => Math.abs(b - effRate()) < Math.abs(a - effRate()) ? b : a));
-    $('exdesc').textContent = 'Renders the reading on this iPhone and saves an MP3 to Files, On My iPhone, Cheepify. It keeps going if you hide this, switch apps or lock the phone: iOS shows its progress, and you get a notification when it\'s done. Anything already played is reused.';
+    $('exdesc').textContent = 'Renders the reading on this iPhone and saves an audio file (.m4a) to Files, On My iPhone, Cheepify. It keeps going if you hide this, switch apps or lock the phone: iOS shows its progress, and you get a notification when it\'s done. Anything already played is reused.';
     $('exstatus').textContent = '';
     estimateExport();
   } else {
@@ -813,7 +821,7 @@ $('expbtn').onclick = () => {
 $('excancel').onclick = () => { if (exporting) { exporting.cancel = true; nat && nat.plugin.cancelExport(); } else $('expsheet').hidden = true; };
 $('exhide').onclick = () => { $('expsheet').hidden = true; };
 // Progress on the MP3 button while an export runs with its sheet hidden.
-const exBadge = pc => { $('expbtn').innerHTML = (pc == null ? 'MP3' : `MP3 ${pc}%`) + '<span class="sr-only"> export</span>'; };
+const exBadge = pc => { $('expbtn').innerHTML = (pc == null ? FMT : `${FMT} ${pc}%`) + '<span class="sr-only"> export</span>'; };
 // An honest estimate from this phone's measured Kokoro speed and what's already cached.
 const fmtMin = s => s < 90 ? 'under 2 minutes' : `about ${Math.round(s / 60)} minutes`;
 async function estimateExport() {
@@ -861,7 +869,7 @@ async function nativeExport(job) {
   });
   try {
     await nat.plugin.exportAudio({ start: a, end: b, voiceId: voice ? voice.id : '', rate: +$('exspeed').value, title: safeName(doc.title) + part });
-    $('exstatus').textContent = 'Done. The MP3 is in Files, On My iPhone, Cheepify.';
+    $('exstatus').textContent = 'Done. The audio is in Files, On My iPhone, Cheepify.';
   } catch (e) {
     throw new Error(job.cancel || /^cancel/i.test(e.message) ? 'cancelled' : e.message);
   } finally { sub.remove(); bg.remove(); mode.remove(); exBadge(null); $('exhide').hidden = true; }
@@ -1762,7 +1770,7 @@ const MAX_MB = 300;
 // Import errors in plain words: damaged, locked or scanned files, and files too big to handle.
 function importError(f, e) {
   const kind = /\.pdf$/i.test(f.name) ? 'PDF' : /\.epub$/i.test(f.name) ? 'EPUB' : /\.docx$/i.test(f.name) ? 'Word file' : 'file';
-  if (e && /no text layer|looks like a scan/i.test(e.message || '')) return `"${f.name}" looks like scanned pages with no text in them, so there's nothing to read aloud. Run it through text recognition (OCR) first, for example Adobe Acrobat's Scan & OCR or a free OCR app, then add the result.`;
+  if (e && /is a scan with no text/i.test(e.message || '')) return `"${f.name}" looks like scanned pages with no text in them, so there's nothing to read aloud. Run it through text recognition (OCR) first, for example Adobe Acrobat's Scan & OCR or a free OCR app, then add the result.`;
   if (e && e.name === 'PasswordException') return `"${f.name}" is password-protected. Open it in a PDF app, save a copy without the password, and add that.`;
   if (e && /InvalidPDF|Invalid PDF|zip|central directory|corrupted|end of data/i.test((e.name || '') + ' ' + (e.message || ''))) return `Couldn't open "${f.name}". The ${kind} may be damaged, or it isn't really a ${kind}.`;
   return `Couldn't read "${f.name}": ${(e && e.message) || 'unknown error'}.`;
