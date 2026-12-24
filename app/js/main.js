@@ -1375,7 +1375,8 @@ $('kdl').onclick = () => ensureKokoro(true).catch(() => {});
 
 // ---------- notes ----------
 let notes = [], nAt = 0, nWas = false, noClick = 0, pendNote = null;
-const Rec = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+// The iPhone app dictates with the keyboard's own microphone: no microphone permission needed.
+const Rec = nat ? null : globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
 let rec = null, recOn = false;
 const pctAt = i => Math.round(100 * (cum[i] || 0) / (cum[cum.length - 1] || 1));
 async function loadNotes() { if (!doc) return; notes = await store.notesFor(doc.id); renderNotes(); }
