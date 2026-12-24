@@ -6,6 +6,10 @@
 - iPhone app: an MP3 export keeps going when you hide its sheet, switch apps or lock the phone. iOS shows its progress (a continued-processing task, iOS 26 and later), you get a notification when the file is ready, and the share sheet opens when you come back. On older iOS it says to keep the app open, as before.
 - The MP3 button shows the export's progress ("MP3 34%") while its sheet is hidden; tap it to see the details or cancel. The web app's export can be hidden the same way (the tab has to stay open).
 
+## 1.2.5 (2026-12-24)
+
+- Security: PDF.js no longer evaluates code from fonts in a PDF (CVE-2024-4367).
+
 ## 1.2.4 (2026-12-09)
 
 - Readings added before the latest reading fixes update themselves: after a library sync, each one with its original file in the library folder is read again in the background (one at a time, never the one that's open), keeping its place and notes. Settings shows the progress.
