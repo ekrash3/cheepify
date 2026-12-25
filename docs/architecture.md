@@ -88,12 +88,14 @@ Manifest V3. The side panel is the web app's `index.html`. `background.js` adds 
 - **Device voices:** `AVSpeechSynthesizer`, one utterance per sentence; the voice list is refreshed on `availableVoicesDidChangeNotification`.
 - **Sleep timer:** enforced natively (minutes, or stop at a sentence index for the end of a section, chapter or reading).
 - **Position:** saved in UserDefaults so it survives iOS closing the app; on launch the last reading reopens. If iOS kills only the web view (memory pressure), Capacitor reloads the page and the page reattaches to the running player without touching audio.
-- **Export:** MP3 via SwiftLAME (LAME). Kokoro samples are written to a temporary file because SwiftLAME takes files. Files go to Documents (visible in Files) and the share sheet.
+- **Export:** AAC in an .m4a with Apple's encoder (`encodeAAC` in CheepifySpeech.swift), from a temporary PCM file. Files go to Documents (visible in Files). It runs as a background task on iOS 26 and later.
 - `saveFile` backs notes and backups, because the web view can't download.
 
 ### `CheepifyKokoro` (default voice)
 
-- sherpa-onnx **1.13.8** OfflineTts with `kokoro-int8-multi-lang-v1_0`, trimmed to English (model, voices, tokens, US lexicon, English espeak-ng data; about 143 to 149 MB). Bundled in the app, fetched by `scripts/fetch-kokoro-model.sh` with a pinned checksum, gitignored.
+- sherpa-onnx **2.0.4** OfflineTts with `kokoro-int8-multi-lang-v1_0`, trimmed to English (model, voices, tokens, US word list; about 149 MB). Bundled in the app, fetched by `scripts/fetch-kokoro-model.sh` with a pinned checksum, gitignored.
+- **Pronunciation** (`ios/App/App/G2P/EnglishG2P.swift`, data in `g2p-model/`): Kokoro's word list, then -s/-ed/-ing rules, then names from the CMU dictionary, then other endings and compounds, then a 3 MB neural model (swift-bart-g2p), then spelling it out. The engine only ever gets phonemes.
+- **Scans and photos** (`CheepifyOCR.swift`): pages with no text are drawn by pdf.js, recognized by Apple's Vision on the phone, and laid out by `pdf-blocks.js` like any scan (`setRecognizer` in importers.js).
 - 28 English voices; Heart is speaker id 3 (read from the model's `speaker2id` metadata). Kokoro speed is clamped to 0.7 to 2.0.
 - At launch: load, warm up, benchmark 2, 3 or 4 threads and keep the fastest, one model in memory at a time.
 - Generation in pieces of at most about 150 characters, on a background queue. About 50 seconds of audio are buffered ahead, with a short first piece after play, seek or a voice change. Audio plays through `AVAudioEngine` + `AVAudioPlayerNode` (24 kHz mono float).

@@ -77,7 +77,7 @@ Everything stays on your device: your readings, notes and settings live in your 
 
 ## License
 
-The web app and the Chrome extension are [MIT](LICENSE). The personal iPhone build links espeak-ng (GPL-3.0) through sherpa-onnx, so if that iPhone app were ever distributed, it would be under GPL-3.0; see [the note](#the-iphone-app-personal-build) below.
+The web app and the Chrome extension are [MIT](LICENSE). The iPhone app has no GPL or LGPL code. Every component is listed on the [credits page](app/credits.html).
 
 ---
 
@@ -107,12 +107,12 @@ The iPhone app is built from Xcode for personal use; it isn't on the App Store. 
 The iPhone app wraps the web app with [Capacitor](https://capacitorjs.com) and adds a native player (`ios/App/App/CheepifySpeech.swift`). It holds the whole reading, so it keeps going after the phone locks.
 
 - **Kokoro is the default voice (Heart).** It runs on the phone through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), with 28 English Kokoro voices (US and UK). Every voice iOS offers follows in the menu, Premium and Enhanced first, and voices you download in Settings appear without a restart. Kokoro goes up to 2×; device voices go to 3×.
-- You also get lock-screen and AirPods controls (previous and next sentence), a sleep timer that works while locked, pausing for calls, and MP3 export to the Files app (Kokoro by default, or any device voice).
+- You also get lock-screen and AirPods controls (previous and next sentence), a sleep timer that works while locked, pausing for calls, and audio export (.m4a) to the Files app (Kokoro by default, or any device voice).
 - **How Kokoro keeps up:** the model loads and warms up when the app opens. The first launch also measures which thread count is fastest on your phone, which takes a few seconds. Playback starts with a short first piece of the sentence, then keeps about 50 seconds of audio generated ahead. Generated audio is cached on disk for the open reading, so pause, rewind, re-reading and MP3 export reuse it. The cache is cleared when you close the reading, and it's capped at 400 MB. If generation ever falls behind, the player fills the gap with silence instead of stopping, so iOS keeps it running while the phone is locked. To check, turn on Voices, **Show Kokoro speed**: an RTF below 1.0 means it's keeping up.
 - **Add readings from other apps:** pick **Cheepify** in the share sheet for a web page, selected text, or a PDF, EPUB, Word, HTML or text file, from Files, Mail, Messages, Safari and other apps. If it isn't in the row of apps, scroll to the end, tap **More**, and turn it on. Cheepify imports it the next time you open it, then opens the newest one. Web pages are fetched by the app and cleaned up with Readability. Files also offer **Open in Cheepify**. Sharing uses an App Group (`group.com.ekrash.cheepify`), which a free Personal Team can sign.
 - If iOS closes the app while it's reading in the background, Cheepify reopens that reading at the sentence it reached. If iOS only closes the web page to save memory while Kokoro is reading, the page comes back on the reading, following the audio that kept playing.
 - **The model is bundled in the app**, not downloaded on first launch. It's `kokoro-int8-multi-lang-v1_0` from sherpa-onnx's [tts-models release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models) (Kokoro-82M v1.0, int8, Apache-2.0). Only the English parts are kept, about 143 MB: the model, voices, tokens, the US English lexicon and the English espeak-ng dictionary. `npm run ios` downloads it into `ios/App/App/kokoro/` (gitignored, checksum-pinned) the first time.
-- sherpa-onnx is pinned to **1.13.8**. Its 2.x releases skip any word that's missing from the lexicon, such as names, numbers and much of an academic vocabulary. 1.13.8 falls back to espeak-ng for those words.
+- sherpa-onnx is pinned to **2.0.4**, which has no GPL code. The app works out pronunciations itself (`ios/App/App/G2P`), so no word is skipped.
 
 You need a Mac with Xcode and a free Apple ID. There's no App Store involved.
 
@@ -203,4 +203,4 @@ When you change files in `app/`, bump `VERSION` in `app/sw.js` so installed copi
 
 ## License
 
-Web app and Chrome extension: [MIT](LICENSE). The iPhone app (`ios/`) links sherpa-onnx, which includes espeak-ng (GPL-3.0); builds of the iPhone app are therefore GPL-3.0 if they are ever distributed. The bundled Kokoro model is Apache-2.0.
+Web app and Chrome extension: [MIT](LICENSE). The iPhone app (`ios/`) is MIT too; its components are Apache-2.0, MIT and BSD.

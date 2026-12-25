@@ -48,6 +48,6 @@ Install on the maintainer's iPhone: open Xcode, pick the phone as the run destin
 - **Keep web, extension and iPhone working together.** After changes in `app/`: `npm test`, `npm run check` (all three engines), `npm run build:ext` and `npm run check:ext`, bump `VERSION` in `app/sw.js`, and `npm run sync:ios` plus a device build. Audio or voice changes: `npm run check:kokoro`. After cleanup or importer changes, run `npm run corpus` and review the diff before accepting it with `--update`.
 - **Don't commit** the Kokoro model (`ios/App/App/kokoro/`), `dist/`, or the maintainer's real readings (copyrighted). Test fixtures stay small and synthetic.
 - **Say what is untested on a real phone.** Lock-screen behavior, memory and Kokoro speed can only be confirmed on the device; end each round with a short phone test list and update the testing issue.
-- **Pinned on purpose:** sherpa-onnx 1.13.8 (see learnings). Don't upgrade without re-running the word-dropping test.
-- Licensing: web app and extension MIT; the iPhone app links espeak-ng (GPL-3.0) via sherpa-onnx, so iOS builds are GPL if ever distributed.
+- **Pinned on purpose:** sherpa-onnx 2.0.4. Never give it text directly (it skips words missing from its list): `EnglishG2P` turns text into phonemes first. After changing either, run `npm run check:g2p` and the transcription comparison in learnings.
+- Licensing: everything is MIT-compatible in the iPhone app (no GPL or LGPL code: espeak-ng and LAME are gone; keep them out). The web app and extension also use lamejs (LGPL). `app/credits.html` lists every component; update it when one changes.
 - Commit messages: imperative subject, short body, end with the session attribution lines the harness provides.

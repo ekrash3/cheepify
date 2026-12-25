@@ -29,11 +29,11 @@ Newest context first within each section. Dates are when the thing was learned o
 
 ## Kokoro and sherpa-onnx
 
-- **Pin sherpa-onnx at 1.13.8.** 2.x's Kokoro front end silently skips words missing from its lexicon ("articles", "1985", "Bourdieu", "Neoliberalization", "42" in a test). 1.13.8 falls back to espeak-ng.
+- **sherpa-onnx 2.x with our own phonemes (2026-12-24).** 2.x dropped espeak-ng (GPL), and its own text path silently skips words missing from its list, so `EnglishG2P` phonemizes every sentence. On 65 sentences from the corpus (45 with unlisted words), transcribing the audio with Whisper base.en gave 24 errors in 1,108 words for both 1.13.8 and the new path; dropped words went from 1 to 0, at about the same speed.
 - **Model:** `kokoro-int8-multi-lang-v1_0` trimmed to English (about 143 MB). The smaller English-only model doesn't include Heart. Heart is speaker id 3, read from `speaker2id`, never guessed.
 - **Speed:** RTF about 0.5 on an M-series Mac with 2 threads; slower on the phone. One sentence-length generation can take about 4.7 s, so start with a short first piece (about 1 s) and buffer about 50 s ahead.
 - **Memory:** about 400 MB loaded, peaks near 775 MB on long sentences. Generating in pieces of at most about 150 characters and benchmarking one model at a time cut the peak to about 470 MB.
-- **espeak-ng is GPL-3.0.** It doesn't matter for a personal install; distributed iOS builds would be GPL.
+- **espeak-ng is GPL-3.0 and LAME is LGPL.** Both conflict with App Store terms, so the iPhone app has neither. Don't add them back.
 - **The web Kokoro (kokoro-js 1.2.1, q8, wasm)** worked in headless Chrome: model download plus a short chapter export in about 27 s. It sounds lovely (the maintainer's verdict on the sample).
 - **Ideas not yet tried** (issues #2 to #9): CoreML or the Neural Engine, time-stretch for speed, two or three sentences per call, background pre-render, text normalization, a pronunciation list, audio polish, the full-precision model.
 

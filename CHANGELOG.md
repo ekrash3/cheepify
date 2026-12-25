@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0 (unreleased)
+
+**Getting ready for the App Store**
+- iPhone: scans with no text in them, photos and screenshots are read with on-device text recognition.
+- iPhone: a new pronunciation engine with no GPL code. Names like Sony and Klein are right, and no word is skipped.
+- iPhone: readings are saved as .m4a with Apple's encoder.
+- Credits page, and a privacy section for the iPhone app. iPhone only for now (no separate iPad layout).
+
 ## 1.3.0 (2026-12-10)
 
 **MP3 export runs in the background**
