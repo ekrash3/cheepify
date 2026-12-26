@@ -21,8 +21,9 @@
   <section id="home">
     <div id="ptr" class="ptr" aria-live="polite"></div>
     <div class="card upd" id="upd" hidden role="status"><span>A new version of Cheepify is ready.</span> <button class="pill sm" id="updgo">Reload</button></div>
-    <h1 class="brand"><img src="icons/icon-192.png" alt="" width="46" height="46">Cheepify</h1>
-    <p class="sub">Drop in a reading and press play. The current sentence stays highlighted, and your place is saved.</p>
+    <h1 class="brand"><img src="icons/icon-192.png" alt="" width="46" height="46"><span>Cheepify</span></h1>
+    <button class="ghost sm" id="settog" aria-expanded="false" aria-controls="setbox">Settings</button>
+    <p class="sub" id="sub">Drop in a reading and press play. The current sentence stays highlighted, and your place is saved.</p>
     <div class="card" id="a2hs" hidden role="note">
       <p><b>Install Cheepify on your iPhone:</b> tap the Share button <svg class="ishare" viewBox="0 0 24 24" aria-label="Share" role="img"><path d="M12 3l4 4-1.4 1.4L13 6.8V15h-2V6.8L9.4 8.4 8 7zM5 10h3v2H7v8h10v-8h-1v-2h3v12H5z"/></svg> <span id="a2hswhere">in Safari</span>, then <b>Add to Home Screen</b>. It opens full screen and works offline.</p>
       <button class="ghost sm" id="a2hsok">Got it</button>
@@ -39,10 +40,12 @@
       <button class="ghost" id="addsel">Add selected text</button>
     </div>
 
+    <div class="status" id="status" role="status"></div>
+    <section id="addbox" aria-label="Add a reading">
     <div class="row" style="margin:0 0 12px"><label for="addto" class="lbl">Add to</label><select id="addto" class="field"></select></div>
     <label class="drop" id="drop" for="file">
-      <strong>Drop a PDF, Word, EPUB or text file</strong>
-      <span class="note">.pdf, .docx, .epub, .txt, .md, .html</span>
+      <strong id="droph">Drop a PDF, Word, EPUB or text file</strong>
+      <span class="note" id="dropn">.pdf, .docx, .epub, .txt, .md, .html</span>
       <span class="pill as-btn">Choose file</span>
     </label>
     <input id="file" type="file" multiple accept=".pdf,.docx,.epub,.txt,.md,.markdown,.html,.htm,.xhtml,text/plain,application/pdf,application/epub+zip" hidden>
@@ -53,8 +56,14 @@
       <button class="pill" id="go">Start reading</button>
     </div>
     <p class="note web-only" id="linkhint">Want web articles? Install the Cheepify Chrome extension to add any page in one click.</p>
-    <div class="status" id="status" role="status"></div>
-
+    <div class="card pc" id="pcbox" hidden>
+      <h3 id="pch">From your computer</h3>
+      <p id="pct"></p>
+      <div class="row"><button class="pill sm" id="pcgo"></button><button class="ghost sm" id="pcsync" hidden>Check now</button></div>
+    </div>
+    </section>
+    <section id="setbox" aria-label="Settings" hidden>
+      <h2>Settings</h2>
     <details>
       <summary>Cleanup options</summary>
       <p class="note">Skipped text stays in the reading, dimmed and not read aloud. Tap it in the reader to include it. These apply to readings you add from now on.</p>
@@ -90,7 +99,7 @@
       <div class="row"><button class="ghost sm" id="copydebug">Copy debug info</button><span class="note" id="copydebugnote" role="status"></span></div>
     </details>
     <details id="libbox" hidden>
-      <summary>Library folder</summary>
+      <summary>Phone and computer</summary>
       <p class="note" id="libnote"></p>
       <div class="row">
         <button class="ghost" id="libpick">Choose folder…</button>
@@ -111,8 +120,12 @@
       <p class="note">Your library lives in this browser. Save a backup to move it to another device or browser.</p>
       <div class="row"><button class="ghost" id="export">Save backup</button><label class="ghost as-btn" for="importf">Restore backup</label><input id="importf" type="file" accept=".json,application/json" hidden></div>
     </details>
+    </section>
 
-    <div class="libhead"><h2>Your readings</h2><button class="ghost sm" id="gonb">Notebook</button><label class="ck sm"><input type="checkbox" id="showdone"> <span id="showdonel">Show completed</span></label></div>
+    <div class="libhead"><h2>Your readings</h2><button class="pill sm" id="addtog" aria-expanded="true" aria-controls="addbox">Add</button><button class="ghost sm" id="gonb">Notebook</button><label class="ck sm" id="showdonew"><input type="checkbox" id="showdone"> <span id="showdonel">Show completed</span></label></div>
+    <p class="note" id="libline" hidden></p>
+    <div id="libqw" hidden><input class="field" id="libq" type="search" placeholder="Search your readings" aria-label="Search your readings" autocomplete="off"></div>
+    <div class="card" id="libprob" hidden role="status"></div>
     <div class="fbar" id="fbar"></div>
     <ul class="lib" id="lib"></ul>
     <p class="foot">Cheepify is free and open source. Everything stays on your device. <a href="privacy.html">Privacy</a> · <a href="credits.html">Credits</a> · <a href="https://github.com/ekrash3/cheepify/issues">Help and feedback</a> · <a href="https://github.com/ekrash3/cheepify">Source on GitHub</a></p>

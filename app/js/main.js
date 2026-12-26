@@ -1,6 +1,6 @@
 import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure, inferOutline, outlineAt, includeSkips, excludeSentences, likeSentences, SKIP_LABEL, skipTarget, head } from './text.js';
 import { summarize, lengthsFor, summaryParas, altSentences } from './summary.js';
-import { setRecognizer, readFile, readPage, loadScript } from './importers.js';
+import { setRecognizer, canRecognize, readFile, readPage, loadScript } from './importers.js';
 import { SAMPLE_TITLE, SAMPLE_TEXT } from './sample.js';
 import { speakable, applyPronunciations } from './speak.js';
 import * as store from './store.js';
@@ -84,13 +84,16 @@ function renderFolders() {
 }
 $('addto').addEventListener('change', () => { prefs.addto = $('addto').value; savePrefs(); });
 $('showdone').addEventListener('change', () => { prefs.showDone = $('showdone').checked; savePrefs(); renderLib(); });
+let moreId = '', renId = '';   // the reading whose actions are showing; the one being renamed
 function readingRow(d) {
   const pc = Math.round(100 * (d.pos || 0) / Math.max(1, (d.n || 1) - 1)), mins = Math.max(1, Math.round((d.words || 0) / 175));
   const bits = [`${pc}% read`, `about ${mins} min at 1×`];
   if (d.notes) bits.push(d.notes + ' note' + (d.notes > 1 ? 's' : ''));
   const fopts = v => '<option value="">No folder</option>' + folders.map(x => `<option value="${esc(x)}"${x === v ? ' selected' : ''}>${esc(x)}</option>`).join('');
   if (d.done) bits.unshift('Completed');
-  return `<li class="r${d.done ? ' done' : ''}" data-r="${esc(d.id)}"><button class="open" data-id="${esc(d.id)}"><span class="t">${esc(d.title)}</span><span class="m">${bits.join(' · ')}</span><span class="bar"><i style="width:${pc}%"></i></span></button><span class="act">${folders.length ? `<select data-mv="${esc(d.id)}" aria-label="Move to folder">${fopts(folders.includes(d.folder) ? d.folder : '')}</select>` : ''}<button class="x" data-done="${esc(d.id)}">${d.done ? 'Not done' : 'Mark complete'}</button>${library && d.dir ? `<button class="x" data-reread="${esc(d.id)}" title="Import the original file again with the latest reading fixes; keeps your place and notes">Re-read original</button>` : ''}<button class="x${pendingDel === d.id ? ' warn' : ''}" data-del="${esc(d.id)}">${pendingDel === d.id ? 'Sure?' : 'Remove'}</button></span></li>`;
+  if (renId === d.id) return `<li class="r" data-r="${esc(d.id)}"><span class="ren"><input class="field" id="rtitle" type="text" maxlength="140" aria-label="Title" value="${esc(d.title)}"><button class="pill sm" data-rsave="${esc(d.id)}">Save</button><button class="ghost sm" data-rcancel="1">Cancel</button></span></li>`;
+  const more = moreId === d.id;
+  return `<li class="r${d.done ? ' done' : ''}" data-r="${esc(d.id)}"><button class="open" data-id="${esc(d.id)}"><span class="t">${esc(d.title)}</span><span class="m">${bits.join(' · ')}</span><span class="bar"><i style="width:${pc}%"></i></span></button><button class="more" data-more="${esc(d.id)}" aria-expanded="${more}" aria-label="More for ${esc(d.title)}">⋯</button><span class="act"${more ? '' : ' hidden'}>${folders.length ? `<select data-mv="${esc(d.id)}" aria-label="Move to folder">${fopts(folders.includes(d.folder) ? d.folder : '')}</select>` : ''}<button class="x" data-done="${esc(d.id)}">${d.done ? 'Not done' : 'Mark complete'}</button><button class="x" data-ren="${esc(d.id)}">Rename</button>${library && d.dir ? `<button class="x" data-reread="${esc(d.id)}" title="Import the original file again with the latest reading fixes; keeps your place and notes">Re-read original</button>` : ''}<button class="x${pendingDel === d.id ? ' warn' : ''}" data-del="${esc(d.id)}">${pendingDel === d.id ? 'Sure?' : 'Remove'}</button></span></li>`;
 }
 function folderSection(f, items, label) {
   // Folders start closed; Unfiled starts open, so new readings are in view.
@@ -98,22 +101,49 @@ function folderSection(f, items, label) {
   const del = pendingDel === 'folder:' + f;
   return `<li class="fold${open ? ' expanded' : ''}${open && justOpened === f ? ' opening' : ''}" data-fold="${esc(f)}"><div class="fhead"${f ? ' data-drag="1"' : ''}>`
     + `<button class="caret" data-tog="${esc(f)}" aria-expanded="${open}"><span class="tri" aria-hidden="true">›</span><span class="fn">${esc(label || f)}</span><span class="c">${items.length}</span></button>`
-    + (f ? `<button class="x" data-fren="${esc(f)}">Rename</button><button class="x${del ? ' warn' : ''}" data-fdel="${esc(f)}">${del ? 'Delete? Readings stay' : 'Delete'}</button>` : '')
+    + (f && open ? `<button class="x" data-fren="${esc(f)}">Rename</button><button class="x${del ? ' warn' : ''}" data-fdel="${esc(f)}">${del ? 'Delete? Readings stay' : 'Delete'}</button>` : '')
     + `</div>${open ? `<ul class="items">${items.length ? items.map(readingRow).join('') : '<li class="empty">Empty. Hold a reading and drag it here, or pick this folder under "Add to".</li>'}</ul>` : ''}</li>`;
 }
+// Readings come first once there are any: the add box and the settings open from their buttons.
+// On a wide window there is room for the add box (it's also where files are dropped), so it stays.
+let addOpen = null, setOpen = false;
+const addShown = () => addOpen ?? (!lib.length || (!NATIVE && !IS_EXT && innerWidth >= 900));
+function renderPanels() {
+  $('addbox').hidden = !addShown();
+  $('addtog').textContent = addShown() ? 'Close' : 'Add';
+  $('addtog').hidden = !lib.length;
+  $('addtog').setAttribute('aria-expanded', addShown());
+  $('setbox').hidden = !setOpen;
+  $('settog').textContent = setOpen ? 'Close settings' : 'Settings';
+  $('settog').setAttribute('aria-expanded', setOpen);
+  $('sub').hidden = lib.length > 0;
+  if (NATIVE && !library) $('libline').hidden = !(prefs.libWas || lib.length);
+}
+$('addtog').onclick = () => { addOpen = !addShown(); renderPanels(); if (addOpen) $('addbox').scrollIntoView({ block: 'nearest' }); };
+$('settog').onclick = () => { setOpen = !setOpen; renderPanels(); if (setOpen) scrollTo(0, 0); };
 function renderLib() {
+  renderPanels();
   if (dragging) { renderLater = true; return; }
+  if (renId && $('rtitle') && document.activeElement === $('rtitle')) return;   // mid-rename: don't take the box away
   renderFolders();
   const newBtn = '<li class="newf"><button class="ghost sm" data-new="1">+ New folder</button></li>';
   // Only touch the DOM when what's shown changed: background syncs refresh often, and a rebuild
   // mid-tap swallows the tap and replays animations.
   const put = html => { if (shownHtml !== html) { $('lib').innerHTML = html; shownHtml = html; } };
-  if (!lib.length && !folders.length) { put(`<li class="empty">Nothing yet. Add a reading above.</li>${newBtn}`); return; }
+  if (!lib.length && !folders.length) { $('showdonew').hidden = true; put('<li class="empty">Nothing yet. Add a reading above.</li>'); return; }
   // Completed readings are hidden unless "Show completed" is on.
   const nDone = lib.filter(d => d.done).length;
   $('showdone').checked = !!prefs.showDone;
+  $('showdonew').hidden = !nDone;
   $('showdonel').textContent = nDone ? `Show completed (${nDone})` : 'Show completed';
   const vis = prefs.showDone ? lib : lib.filter(d => !d.done);
+  // Search looks at every reading, completed ones too, and shows a plain list.
+  $('libqw').hidden = lib.length < 8 && !$('libq').value;
+  const q = $('libq').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (q.length) {
+    const hit = lib.filter(d => q.every(w => (d.title + ' ' + (d.folder || '')).toLowerCase().includes(w)));
+    put(hit.length ? hit.map(readingRow).join('') : '<li class="empty">No reading has that in its title or folder.</li>'); return;
+  }
   const known = new Set(folders);
   const unfiled = vis.filter(d => !d.folder || !known.has(d.folder));
   if (!folders.length) { put((unfiled.length ? unfiled.map(readingRow).join('') : '<li class="empty">Everything here is completed. Turn on Show completed to see it.</li>') + newBtn); return; }
@@ -132,8 +162,12 @@ $('fbar').addEventListener('keydown', e => {
 });
 // Folder headers: expand, rename, delete, new folder.
 $('lib').addEventListener('click', async e => {
-  const t = e.target.closest('[data-tog],[data-fren],[data-fdel],[data-new],[data-done]');
+  const t = e.target.closest('[data-tog],[data-fren],[data-fdel],[data-new],[data-done],[data-more],[data-ren],[data-rsave],[data-rcancel]');
   if (!t) return;
+  if (t.dataset.more) { moreId = moreId === t.dataset.more ? '' : t.dataset.more; pendingDel = null; renderLib(); $('lib').querySelector(`[data-more="${CSS.escape(t.dataset.more)}"]`)?.focus({ preventScroll: true }); return; }
+  if (t.dataset.ren) { renId = t.dataset.ren; renderLib(); const i = $('rtitle'); if (i) { i.focus(); i.select(); } return; }
+  if (t.dataset.rcancel) { renId = ''; renderLib(); return; }
+  if (t.dataset.rsave) { saveTitle(); return; }
   if (t.dataset.done) {
     const d = lib.find(x => x.id === t.dataset.done);
     if (d) await store.patchReading(d.id, { done: !d.done, doneAt: d.done ? 0 : Date.now() });
@@ -152,6 +186,20 @@ $('lib').addEventListener('click', async e => {
     await store.setFolders(folders);
   }
 });
+async function saveTitle() {
+  const id = renId, title = ($('rtitle') ? $('rtitle').value : '').replace(/\s+/g, ' ').trim();
+  renId = ''; moreId = '';
+  if (!title) { renderLib(); return; }
+  if (doc && doc.id === id) { doc.title = title; $('doctitle').textContent = title; updateMini(); }
+  await store.patchReading(id, { title });
+  await refresh();
+}
+$('lib').addEventListener('keydown', e => {
+  if (e.target.id !== 'rtitle') return;
+  if (e.key === 'Enter') saveTitle();
+  if (e.key === 'Escape') { renId = ''; renderLib(); }
+});
+$('libq').addEventListener('input', () => renderLib());
 let folderBusy = false;
 async function submitFolder() {
   if (folderBusy) return;
@@ -183,7 +231,7 @@ async function submitFolder() {
   let hold = null, drag = null, suppress = 0;
   const clearMarks = () => L.querySelectorAll('.drop,.ins-before,.ins-after').forEach(x => x.classList.remove('drop', 'ins-before', 'ins-after'));
   function start(x, y, target) {
-    if (target.closest('select,input,[data-del],[data-done],[data-reread],[data-fren],[data-fdel],[data-new]')) return;
+    if (target.closest('select,input,[data-more],[data-ren],[data-rsave],[data-rcancel],[data-del],[data-done],[data-reread],[data-fren],[data-fdel],[data-new]')) return;
     const fh = target.closest('.fhead[data-drag]'), r = target.closest('li.r');
     if (!fh && !r) return;
     const el = fh ? fh.closest('li.fold') : r;
@@ -321,7 +369,7 @@ async function upgradeReadings() {
       if (await rereadOriginal(d.id, true)) done++;
       else await store.patchReading(d.id, { imp: IMPORT_VERSION }, true); // no original: don't retry every sync
     }
-    if (todo.length) libUi(`Library folder: ${libName}. Updated ${done} reading${done === 1 ? '' : 's'} with the latest reading fixes.`);
+    if (todo.length) libUi(`Synced with your ${libName} folder. Updated ${done} reading${done === 1 ? '' : 's'} with the latest reading fixes.`);
   } finally { upgrading = false; }
 }
 
@@ -334,7 +382,7 @@ const IMPORT_VERSION = 3;
 async function addReading(title, paras, source, url, opts = {}) {
   if (!paras.length) { setStatus('No readable text found.', true); return; }
   const r = toReading(title, paras);
-  const meta = { id: store.newId(), title: r.title, folder: opts.folder ?? $('addto').value, n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, ...(opts.who ? { alt: altSentences(r.paras, opts.who) } : {}), pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '', imp: IMPORT_VERSION };
+  const meta = { id: opts.id || store.newId(), title: r.title, folder: opts.folder ?? $('addto').value, n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, ...(opts.who ? { alt: altSentences(r.paras, opts.who) } : {}), pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '', imp: IMPORT_VERSION };
   try { await store.addReading(meta, r.paras, r.skips); }
   catch (e) {
     setStatus(e && e.name === 'QuotaExceededError'
@@ -345,6 +393,7 @@ async function addReading(title, paras, source, url, opts = {}) {
   // Ask the browser not to clear the library when space runs low (Safari clears unused sites).
   if (!prefs.persistAsked && navigator.storage && navigator.storage.persist) { prefs.persistAsked = true; savePrefs(); navigator.storage.persist().catch(() => {}); }
   if (!prefs.welcomed) { prefs.welcomed = true; savePrefs(); $('welcome').hidden = true; }
+  if (opts.open !== false) addOpen = null;   // added by hand: back to the readings next time
   if (opts.original && library) library.mirror.original(meta.id, opts.original.name, opts.original.bytes);
   setStatus('');
   if (opts.open !== false) { await openDoc(meta.id, r.paras, meta, { skips: r.skips }); if (opts.note) pnote(opts.note); }
@@ -642,6 +691,9 @@ if (nat) {
   // Scans and photos: the phone recognizes the text (CheepifyOCR.swift), the web code lays it out.
   setRecognizer(async canvas => (await natp.speech.recognizeText({ image: canvas.toDataURL('image/jpeg', 0.85).split(',')[1] })).lines);
   $('file').accept += ',image/*';
+  $('droph').textContent = 'Add a file or photo';
+  $('dropn').textContent = 'PDF, Word, EPUB, text, or a photo or scan of a page';
+  $('paste').placeholder = 'Paste text, or a link to an article';
 }
 // The iPhone app saves .m4a with Apple's encoder; the web saves .mp3.
 const FMT = nat ? 'Audio' : 'MP3';
@@ -1865,12 +1917,20 @@ async function importFiles(files) {
 }
 $('file').onchange = e => { importFiles([...e.target.files]); e.target.value = ''; };
 const dz = $('drop');
-['dragenter', 'dragover'].forEach(t => dz.addEventListener(t, e => { e.preventDefault(); dz.classList.add('on'); }));
-['dragleave', 'drop'].forEach(t => dz.addEventListener(t, e => { e.preventDefault(); dz.classList.remove('on'); }));
-dz.addEventListener('drop', e => importFiles([...e.dataTransfer.files]));
+// A file dropped anywhere on the library counts, not only on the box.
+const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+document.addEventListener('dragover', e => { if (hasFiles(e)) { e.preventDefault(); dz.classList.add('on'); } });
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) dz.classList.remove('on'); });
+document.addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); dz.classList.remove('on'); importFiles([...e.dataTransfer.files]); });
 $('go').onclick = () => {
   const t = $('paste').value.trim();
   if (!t) { setStatus('Paste some text first.', true); return; }
+  if (/^https?:\/\/\S+$/i.test(t)) {
+    // A web page can't be fetched by a browser tab; the iPhone app can.
+    if (!nat) { setStatus('That\'s a link. ' + (IS_EXT ? 'Open the page, then use Add this page.' : 'Copy the article\'s text and paste it here, or add the page with the Chrome extension.'), true); return; }
+    importUrl(t, $('ptitle').value.trim()).then(() => { $('paste').value = ''; $('ptitle').value = ''; }).catch(e => setStatus(e.message || 'Could not open that link.', true));
+    return;
+  }
   setStatus('Preparing…');
   setTimeout(async () => {
     await addReading($('ptitle').value.trim(), finishParas(textToParas(t), cleanup()), 'paste');
@@ -2073,15 +2133,55 @@ const LIB_OK = NATIVE || webFolderSupported();
 const DEVICE = NATIVE ? 'iPhone' : IS_EXT ? 'Chrome extension' : 'Browser';
 $('libbox').hidden = !LIB_OK;
 function libUi(note, err) {
-  $('libnote').textContent = note || (library ? `Library folder: ${libName}.` : 'Your library lives on this device only.');
+  $('libnote').textContent = note || (library ? `Using your ${libName} folder.` : 'Your library lives on this device only.');
   $('libnote').className = 'note' + (err ? ' err' : '');
   $('libpick').textContent = library ? 'Choose another folder…' : 'Choose folder…';
   $('libsync').hidden = !library; $('liboff').hidden = !library;
+  const lost = !library && prefs.libWas;
+  $('libline').hidden = !(library || (NATIVE && (lost || lib.length)));
+  $('libline').className = 'note' + (err ? ' err' : '');
+  $('libline').innerHTML = library ? esc(note || `Using your ${libName} folder.`)
+    : lost ? `Lost the connection to your ${esc(prefs.libWas)} folder, so nothing new arrives from your computer. <button class="linkish" data-connect="1">Reconnect</button>`
+    : NATIVE ? 'Add files from your computer too. <button class="linkish" data-connect="1">Connect</button>' : '';
+  $('pcbox').hidden = false;
+  $('pch').textContent = NATIVE ? 'From your computer' : 'Listen on your phone';
+  $('pct').textContent = library
+    ? NATIVE ? `On your computer, save or drag files into the ${libName} folder (in iCloud Drive, Google Drive or Dropbox, wherever you put it). They show up here within a minute.`
+      : `Anything you add here shows up in Cheepify on your iPhone, if it uses the same ${libName} folder. You can also drop files straight into that folder.`
+    : NATIVE ? 'Pick a folder in iCloud Drive, Google Drive or Dropbox. Files you put in it on your computer show up here, and your place and notes stay the same on both.'
+      : 'Keep your library in a folder that iCloud Drive, Google Drive or Dropbox syncs, then pick the same folder in the iPhone app.';
+  $('pcgo').textContent = lost ? 'Reconnect the folder' : 'Choose a folder';
+  $('pcgo').hidden = !!library; $('pcsync').hidden = !library;
+}
+$('pcgo').onclick = () => $('libpick').click();
+$('pcsync').onclick = () => syncLibrary(true);
+$('libline').onclick = e => { if (e.target.dataset.connect) $('libpick').click(); };
+// Files in the folder that couldn't become readings, with the reason and what to do.
+let probHidden = '';
+function showProblems(list) {
+  const key = JSON.stringify(list);
+  $('libprob').hidden = !list.length || key === probHidden;
+  $('libprob').innerHTML = `<p><b>${list.length === 1 ? "One file in your folder couldn't be added" : `${list.length} files in your folder couldn't be added`}</b></p><ul>${list.slice(0, 5).map(f => `<li>${esc(f.why)}</li>`).join('')}</ul>${list.length > 5 ? `<p>And ${list.length - 5} more.</p>` : ''}<div class="row"><button class="ghost sm" data-again="1">Try again</button><button class="ghost sm" data-hide="1">Hide</button></div>`;
+  $('libprob').onclick = e => {
+    if (e.target.dataset.hide) { probHidden = key; $('libprob').hidden = true; }
+    else if (e.target.dataset.again) { probHidden = ''; syncLibrary(true); }
+  };
 }
 // A dropped file: read it like an import, without opening it.
-async function importDoc(name, bytes, folder, hint) {
-  const r = await readFile(new File([bytes], name), cleanup(), () => {});
-  return addReading(bestTitle(r, '', hint), r.paras, 'file', '', { open: false, folder: folder || '' });
+async function importDoc(name, bytes, folder, hint, id) {
+  const photo = /\.(jpe?g|png|heic|webp)$/i.test(name);
+  if (photo && !canRecognize()) throw new Error(`"${name}" is a photo. The iPhone app can read it: open Cheepify on your phone.`);
+  if (bytes.length > MAX_MB * 1048576) throw new Error(`"${name}" is ${Math.round(bytes.length / 1048576)} MB. Cheepify handles files up to ${MAX_MB} MB.`);
+  libUi(`Adding "${name}"…`);
+  let r;
+  try {
+    r = await readFile(new File([bytes], name), cleanup(), () => {});
+    if (!r.paras.length) throw new Error(/\.pdf$/i.test(name) ? 'is a scan with no text' : 'no readable text in it');
+  } catch (e) {
+    if (/is a scan with no text/i.test(e.message || '') && !canRecognize()) throw new Error(`"${name}" is a scan with no text in it. The iPhone app can read it: open Cheepify on your phone.`);
+    throw new Error(importError({ name }, e));
+  }
+  return addReading(bestTitle(r, '', hint), r.paras, 'file', '', { open: false, folder: folder || '', id });
 }
 // Pick the library inside what was chosen: the folder itself if it is one already (or is named
 // Cheepify), otherwise a Cheepify folder inside it, so choosing "iCloud Drive" doesn't litter it.
@@ -2091,7 +2191,7 @@ async function libBase(fs, name) {
 }
 async function connectLibrary(fs, name) {
   library = createLibrary(fs, store.quiet, { device: DEVICE, importDoc });
-  libName = name;
+  libName = name; prefs.libWas = name; savePrefs();
   store.setMirror(library.mirror);
   libUi();
   await syncLibrary(true);
@@ -2100,16 +2200,23 @@ function disconnectLibrary() {
   if (library) library.flush();
   library = null; libName = ''; store.setMirror(null); libUi();
 }
+// While the library is on screen, look for new files now and then, so something saved on the
+// computer turns up without a pull. A quick look only; a full sync when there is something.
+setInterval(async () => {
+  if (!library || libBusy || document.hidden || readerOn || !$('nb').hidden) return;
+  try { if (await library.peek()) syncLibrary(false); } catch {}
+}, 20000);
 async function syncLibrary(force) {
   if (!library || libBusy || (!force && Date.now() - libLast < 5000)) return;
   libBusy = true; libLast = Date.now();
   libUi(`Syncing with ${libName}…`);
   try {
-    const r = await library.scan();
+    const r = await library.scan(!!force);
+    showProblems(r.failed);
     await refresh();
     if (doc && !lib.some(d => d.id === doc.id)) closeDoc();
-    const bits = [r.added && `${r.added} added`, r.imported && `${r.imported} imported`, r.removed && `${r.removed} removed`, r.written && `${r.written} saved to the folder`].filter(Boolean);
-    libUi(`Library folder: ${libName}. Synced ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${bits.length ? ' (' + bits.join(', ') + ')' : ''}.`);
+    const bits = [(r.added + r.imported) && `${r.added + r.imported} added`, r.removed && `${r.removed} removed`, r.written && `${r.written} saved to the folder`].filter(Boolean);
+    libUi(`Synced with your ${libName} folder at ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.${bits.length ? ' ' + bits.join(', ') + '.' : ''}`);
     setTimeout(() => upgradeReadings().catch(e => console.warn('upgrade', e)), 1500);
   } catch (e) {
     console.error(e);
@@ -2160,7 +2267,7 @@ $('libgrant').onclick = async () => {
 };
 $('libsync').onclick = () => syncLibrary(true);
 $('liboff').onclick = async () => {
-  disconnectLibrary();
+  disconnectLibrary(); prefs.libWas = ''; savePrefs(); showProblems([]);
   if (NATIVE) await nat.plugin.libForget(); else await store.setKV('libHandle', null);
   libUi('Your library lives on this device only. Your readings stay here, and the folder keeps its copy.');
 };

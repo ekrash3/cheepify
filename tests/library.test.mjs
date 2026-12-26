@@ -14,6 +14,7 @@ function fakeStore() {
     async notesFor(id) { return [...notes.values()].filter(n => n.readingId === id).sort((a, b) => a.at - b.at); },
     async getFolders() { return kv.get('folders') || []; },
     async getKV(k, d) { return kv.has(k) ? kv.get(k) : d; },
+    async setKV(k, v) { kv.set(k, v); },
     async addReading(meta, paras, skips) { readings.set(meta.id, { ...meta }); texts.set(meta.id, { paras, skips }); },
     async saveText(id, paras, skips) { texts.set(id, { paras, skips }); },
     async removeReading(id) { readings.delete(id); texts.delete(id); for (const [k, n] of notes) if (n.readingId === id) notes.delete(k); },
@@ -285,4 +286,92 @@ test('a reading directory with only its original file is imported under the dire
   assert.ok(fs.files.has('Matching Dell/reading.json'));
   assert.ok(fs.files.has('Ryanair/original.pdf') && !fs.files.has('Ryanair/reading.json'));
   assert.deepEqual(await S.getFolders(), ['Strategy']);
+});
+
+// Importing by content id, like the app: a name with "bad" can't be read.
+function importer(S) {
+  return async (name, bytes, folder, hint, id) => {
+    if (/bad/.test(name)) throw new Error(`"${name}" may be damaged.`);
+    if (/empty/.test(name)) return undefined;
+    id = id || 'x' + S.readings.size;
+    await S.addReading(meta(id, { title: name.replace(/\.\w+$/, ''), folder }), paras, []);
+    return id;
+  };
+}
+const bytes = (...x) => new Uint8Array(x);
+
+test('one unreadable file never stops the others; it stays put, is reported, and is retried only when asked', async () => {
+  const fs = memoryFs(), S = fakeStore(), lib = createLibrary(fs, S, { importDoc: importer(S) });
+  await fs.writeBytes('a bad.pdf', bytes(1)); await fs.writeBytes('b empty.pdf', bytes(2)); await fs.writeBytes('c good.pdf', bytes(3));
+  let r = await lib.scan();
+  assert.equal(r.imported, 1);
+  assert.deepEqual(r.failed.map(f => f.name), ['a bad.pdf', 'b empty.pdf']);
+  assert.ok(fs.files.has('a bad.pdf') && fs.files.has('c good/original.pdf'));
+  assert.equal(await lib.peek(), false, 'known failures are not news');
+  let reads = 0; const rb = fs.readBytes; fs.readBytes = p => { if (/bad|empty/.test(p)) reads++; return rb(p); };
+  r = await lib.scan(false);
+  assert.equal(reads, 0); assert.equal(r.failed.length, 2);
+  await fs.remove('a bad.pdf'); await fs.remove('b empty.pdf');
+  assert.equal((await lib.scan(false)).failed.length, 0);
+});
+
+test('files in subfolders are filed in the folder above, and emptied subfolders go', async () => {
+  const fs = memoryFs(), S = fakeStore(), lib = createLibrary(fs, S, { importDoc: importer(S) });
+  await fs.writeBytes('Strategy/Week 1/case.pdf', bytes(1)); await fs.writeBytes('Strategy/Week 2/Extra/page.jpg', bytes(2)); await fs.writeBytes('Strategy/Week 2/slides.pptx', bytes(3));
+  assert.equal(await lib.peek(), true);
+  assert.equal((await lib.scan()).imported, 2);
+  assert.deepEqual([...S.readings.values()].map(m => m.folder), ['Strategy', 'Strategy']);
+  assert.ok(![...fs.files.keys()].some(k => k.startsWith('Strategy/Week 1')));
+  assert.ok(fs.files.has('Strategy/Week 2/slides.pptx'), 'files it does not know are left alone');
+  assert.equal(await lib.peek(), false);
+});
+
+test('the same file twice, or on two devices at once, is one reading', async () => {
+  const fs = memoryFs(), A = fakeStore(), B = fakeStore();
+  const a = createLibrary(fs, A, { importDoc: importer(A) }), b = createLibrary(fs, B, { importDoc: importer(B) });
+  await fs.writeBytes('case.pdf', bytes(7, 8)); await a.scan();
+  const [id] = A.readings.keys();
+  await fs.writeBytes('case copy.pdf', bytes(7, 8));
+  const r = await a.scan();
+  assert.equal(r.duplicates, 1); assert.equal(A.readings.size, 1); assert.ok(!fs.files.has('case copy.pdf'));
+  // The other device had imported it before the cloud caught up: its copy arrives as a second directory.
+  for (const [k, v] of [...fs.files]) if (k.startsWith('case/')) fs.files.set(k.replace('case/', 'case 2/'), v);
+  await a.scan(); await b.scan();
+  assert.deepEqual([...B.readings.keys()], [id]); assert.equal(A.readings.size, 1);
+  assert.ok(![...fs.files.keys()].some(k => k.startsWith('case 2/')) && fs.files.has('case/reading.json'));
+});
+
+test("a reading's leftover directory goes, and is not a folder", async () => {
+  const { fs, A, a } = devices();
+  await A.addReading(meta('mx5t2', { title: 'Philosophy', folder: 'School' }), paras, []);
+  await A.setFolders(['School', 'Philosophy (mx5t2)'], 5);
+  await a.scan();
+  await fs.writeText('Philosophy (mx5t2)/state.json', '{"pos":0}');
+  await a.scan();
+  assert.deepEqual(await A.getFolders(), ['School']);
+  assert.ok(!fs.files.has('Philosophy (mx5t2)/state.json'));
+  assert.ok(fs.files.has('School/Philosophy/reading.json'));
+});
+
+test('saving your place never recreates a directory that moved', async () => {
+  const { fs, A, a } = devices();
+  await A.addReading(meta('r1'), paras, []); await a.scan();
+  await fs.move('What Is Strategy', 'Strategy/What Is Strategy');
+  await A.patchReading('r1', { pos: 2, st: 5 });
+  await a.mirror.state('r1', true); await a.mirror.notes('r1');
+  assert.ok(!fs.files.has('What Is Strategy/state.json'));
+  await a.scan();
+  assert.equal(A.readings.get('r1').dir, 'Strategy/What Is Strategy');
+});
+
+test('a reading that cannot be read right now is skipped, and nothing is removed that sync', async () => {
+  const { fs, A, a } = devices();
+  await A.addReading(meta('r1'), paras, []); await A.addReading(meta('r2', { title: 'Two' }), paras, []); await A.addReading(meta('r3', { title: 'Three' }), paras, []);
+  await a.scan();
+  const read = fs.read; fs.read = p => { if (p.startsWith('Two/')) throw new Error('still downloading'); return read(p); };
+  await fs.remove('Three');
+  let r = await a.scan();
+  assert.equal(r.unread, 1); assert.equal(A.readings.size, 3);
+  fs.read = read; r = await a.scan();
+  assert.equal(r.removed, 1); assert.ok(A.readings.has('r2'));
 });

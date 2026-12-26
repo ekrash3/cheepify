@@ -125,7 +125,7 @@ export async function deleteNote(note) { await _deleteNote(note); tell('notes', 
 
 // What library.js uses to apply changes from the folder: the same writes, without echoing back.
 export const quiet = {
-  listReadings, getTextRow, notesFor, getFolders, getKV,
+  listReadings, getTextRow, notesFor, getFolders, getKV, setKV,
   addReading: _addReading, saveText: _saveText, removeReading: _removeReading,
   patchReading: (id, f) => _patchReading(id, f), addNote: _addNote, deleteNote: _deleteNote,
   setFolders: _setFolders, setPron: _setPron,

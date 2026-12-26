@@ -24,6 +24,16 @@ export function readingDir(sub) {
   if (!orig && !parts) return null;
   return { original: orig && !parts && !sub.some(x => x.dir) ? orig : '' };
 }
+const DROP_EXT = /\.(pdf|epub|docx|html?|txt|md|jpe?g|png|heic|webp)$/i;
+const isDrop = name => DROP_EXT.test(name) && !/^readme\.txt$/i.test(name) && !name.startsWith('~$');
+// The same file gets the same id on every device, so two that import it at once make one reading.
+export function contentId(bytes) {
+  let a = 0xdeadbeef ^ bytes.length, b = 0x41c6ce57 ^ bytes.length;
+  for (let i = 0; i < bytes.length; i++) { a = Math.imul(a ^ bytes[i], 2654435761); b = Math.imul(b ^ bytes[i], 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return 'f' + (a >>> 0).toString(36).padStart(7, '0') + (b >>> 0).toString(36).padStart(7, '0');
+}
 const TOMB_DAYS = 30;
 
 // A Finder-friendly name for a reading's or a folder's directory.
@@ -93,8 +103,9 @@ Each folder here is a Cheepify folder (Strategy, Operations...), and each folder
 reading: its text, your place in it, your notes (notes.md) and the original file. Readings that
 aren't in a folder sit at the top level.
 
-Drop a PDF, EPUB, Word, HTML or text file into a folder and Cheepify adds it to that folder the next
-time it opens (or when you pull down to sync). Make a new folder here and it shows up in the app.
+Drop a PDF, EPUB, Word, HTML or text file into a folder and Cheepify adds it to that folder. Open
+Cheepify on your phone and it appears within a minute, or pull down to sync. If a file can't be read,
+it stays where you put it and Cheepify says why. Make a new folder here and it shows up in the app.
 Move or delete readings in the app; moving reading folders between folders here works too.
 `;
 
@@ -114,6 +125,8 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
   let info = null;          // library.json
   let chain = Promise.resolve();
   const pending = new Map(); // id -> timer, for state writes
+  // Whether a reading's directory is still there. Writing into one that moved would leave a stray behind.
+  const alive = async dir => (await fs.list(dir)).some(e => e.name === 'reading.json');
   const run = f => (chain = chain.then(f, f));
 
   async function libInfo() {
@@ -227,7 +240,7 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
   }
 
   // fromApp: the app just changed its folders list, so don't add back a folder it removed.
-  async function syncFolders(onDisk = [], fromApp = false) {
+  async function syncFolders(onDisk = [], fromApp = false, strays = []) {
     const lib = await libInfo();
     let local = await store.getFolders(), localT = await store.getKV('foldersT', 0);
     const fresh = parse(await fs.read('library.json')) || lib;
@@ -236,6 +249,13 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
     if ((fresh.foldersT || 0) > localT && json(fresh.folders || []) !== json(local)) {
       local = fresh.folders || []; localT = fresh.foldersT;
       await store.setFolders(local, localT); changed = true;
+    }
+    // A reading's leftover directory is not a folder, unless readings are filed under its name.
+    const wrong = new Set(strays.map(s => s.path));
+    if (!fromApp && local.some(f => wrong.has(dirName(f)))) {
+      const used = new Set((await store.listReadings()).map(m => m.folder));
+      const kept = local.filter(f => used.has(f) || !wrong.has(dirName(f)));
+      if (kept.length < local.length) { local = kept; localT = now(); await store.setFolders(local, localT); changed = true; }
     }
     // A folder made in Finder (or by another device's reading) joins the list.
     const known = new Set(local.map(dirName));
@@ -280,33 +300,62 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
 
   // Everything in the library folder: readings (with their folder), folder dirs, dropped files.
   async function survey() {
-    const found = [], folders = [], drops = [];
+    const found = [], folders = [], drops = [], strays = [];
     for (const e of await fs.list('')) {
       if (e.name.startsWith('.')) continue;
-      if (!e.dir) { if (DOC_EXT.test(e.name) && !/^readme\.txt$/i.test(e.name)) drops.push({ path: e.name, folder: '' }); continue; }
+      if (!e.dir) { if (isDrop(e.name)) drops.push({ path: e.name, folder: '' }); continue; }
       const sub = await fs.list(e.name);
       // A reading's directory, even one whose reading.json hasn't arrived yet: never a folder.
       const kind = readingDir(sub);
       if (kind === 'reading') { found.push({ path: e.name, folder: '' }); continue; }
-      if (kind) { if (kind.original) drops.push({ path: `${e.name}/${kind.original}`, folder: '', hint: e.name, dir: e.name }); continue; }
+      if (kind) { if (kind.original) drops.push({ path: `${e.name}/${kind.original}`, folder: '', hint: e.name, dir: e.name }); else strays.push({ path: e.name }); continue; }
       folders.push(e.name);
       for (const x of sub) {
         if (x.name.startsWith('.')) continue;
         if (x.dir) found.push({ path: `${e.name}/${x.name}`, folder: e.name });
-        else if (DOC_EXT.test(x.name)) drops.push({ path: `${e.name}/${x.name}`, folder: e.name });
+        else if (isDrop(x.name)) drops.push({ path: `${e.name}/${x.name}`, folder: e.name });
       }
     }
-    return { found, folders, drops };
+    return { found, folders, drops, strays };
   }
 
-  async function scan() {
-    const out = { added: 0, removed: 0, updated: 0, imported: 0, written: 0 };
+  // Files in a subfolder of a Cheepify folder (Strategy/Week 1/case.pdf) go to that folder.
+  async function nested(dir, folder, drops, depth = 0) {
+    for (const e of await fs.list(dir)) {
+      if (e.name.startsWith('.')) continue;
+      if (!e.dir) { if (isDrop(e.name)) drops.push({ path: `${dir}/${e.name}`, folder, sub: dir }); }
+      else if (depth < 3) {
+        const kind = readingDir(await fs.list(`${dir}/${e.name}`));
+        if (!kind) await nested(`${dir}/${e.name}`, folder, drops, depth + 1);
+      }
+    }
+  }
+
+  // A quick look for new files or readings, for checking often while the app is open.
+  async function peek() {
+    const { found, drops } = await survey(), lib = await libInfo();
+    const failed = await store.getKV('dropFails', {});
+    if (drops.some(d => !failed[d.path])) return true;
+    const known = new Set((await store.listReadings()).filter(m => m.lib === lib.id).map(m => m.dir));
+    for (const f of found) {
+      if (known.has(f.path)) continue;
+      if (await alive(f.path)) return true;
+      const more = [];
+      if (!readingDir(await fs.list(f.path))) await nested(f.path, f.folder, more);
+      if (more.some(d => !failed[d.path])) return true;
+    }
+    return false;
+  }
+
+  // retry: also try files that couldn't be read before.
+  async function scan(retry = true) {
+    const out = { added: 0, removed: 0, updated: 0, imported: 0, written: 0, duplicates: 0, failed: [], unread: 0 };
     const lib = await libInfo();
     await migrate();
     // Finish moves the app asked for first, so a rename isn't undone by where things still sit.
     for (const id of [...pending.keys()]) { clearTimeout(pending.get(id)); await writeStateNow(id); }
-    const { found, folders, drops } = await survey();
-    if (await syncFolders(folders)) out.updated++;
+    const { found, folders, drops, strays } = await survey();
+    if (await syncFolders(folders, false, strays)) out.updated++;
     // App folder names by their directory name.
     const folderName = new Map((await store.getFolders()).map(f => [dirName(f), f]));
     const nameOf = d => (d ? folderName.get(d) || d : '');
@@ -314,40 +363,51 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
     let local = await store.listReadings();
     const byDir = new Map(local.filter(m => m.lib === lib.id && m.dir).map(m => [m.dir, m]));
     const seen = new Set();
-    for (const f of found) {
-      let m = byDir.get(f.path);
+    // One reading that can't be read right now (still downloading, damaged) never stops the rest.
+    for (const f of found) try {
+      let m = byDir.get(f.path), was = f.path;
       if (!m) {
         const rj = parse(await fs.read(`${f.path}/reading.json`));
         if (!rj || !rj.id) {
           // Only the original file (a reading folder made by hand): import it, titled from the
           // document or this directory. Anything else is still downloading, or not a reading.
           const kind = readingDir(await fs.list(f.path));
-          if (kind && kind.original) drops.push({ path: `${f.path}/${kind.original}`, folder: f.folder, hint: baseOf(f.path), dir: f.path });
+          if (!kind) { await nested(f.path, f.folder, drops); continue; }
+          if (!kind.original) strays.push({ path: f.path });
+          if (kind.original) drops.push({ path: `${f.path}/${kind.original}`, folder: f.folder, hint: baseOf(f.path), dir: f.path });
           continue;
         }
         const known = local.find(d => d.id === rj.id);
+        // The same reading twice (two devices imported it at once): keep the one already in use.
+        if (seen.has(rj.id) || (known && known.lib === lib.id && known.dir && known.dir !== f.path && found.some(x => x.path === known.dir) && await alive(known.dir))) {
+          if (/^f[0-9a-z]{14}$/.test(rj.id)) { await fs.remove(f.path); out.duplicates++; }
+          continue;
+        }
         if (!known) { if (await adopt(f.path, nameOf(f.folder))) { out.added++; seen.add(rj.id); } continue; }
         // Moved (in Finder or by another device), or not linked to this library yet.
+        if (known.lib === lib.id && known.dir) was = known.dir;
         await store.patchReading(known.id, { dir: f.path, lib: lib.id });
         m = { ...known, dir: f.path, lib: lib.id };
       }
       seen.add(m.id);
       if (m.folder !== nameOf(f.folder)) {
-        // Moved here on another device or in Finder, unless this device moved it since.
+        // Moved here on another device or in Finder, unless this device moved it since (its folder
+        // in the app already differed from where the app last knew it to be).
         const st = parse(await fs.read(`${m.dir}/state.json`)) || {};
-        if ((m.st || 0) > (st.st || 0)) m = await place(m);
+        const mine = parentOf(was) !== (m.folder ? dirName(m.folder) : '');
+        if (mine && (m.st || 0) > (st.st || 0)) m = await place(m);
         else { await store.patchReading(m.id, { folder: nameOf(f.folder) }); m = { ...m, folder: nameOf(f.folder) }; out.updated++; }
       }
       if (await syncState(m)) out.updated++;
       if (await syncNotes(m)) out.updated++;
-    }
+    } catch (e) { out.unread++; const m = byDir.get(f.path); if (m) seen.add(m.id); console.warn('library', f.path, e); }
 
     // Linked readings whose folder is gone were deleted on another device. A library with no
     // readings at all while some are linked means the folder is unavailable, not emptied: skip.
     local = await store.listReadings();
     const linkedHere = local.filter(m => m.lib === lib.id && m.dir);
     const gone = linkedHere.filter(m => !seen.has(m.id));
-    if (found.length || !linkedHere.length) for (const m of gone) { await store.removeReading(m.id); out.removed++; }
+    if (!out.unread && (found.length || !linkedHere.length)) for (const m of gone) { await store.removeReading(m.id); out.removed++; }
 
     // Readings only on this device (added before the library was chosen, or while it was offline).
     for (const m of await store.listReadings()) {
@@ -356,26 +416,63 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
     }
 
     // Files dropped into the library or one of its folders become readings in that folder.
+    // One that can't be read stays where it is, is reported, and is tried again on a sync asked for.
+    const before = await store.getKV('dropFails', {}), fails = {};
     for (const d of drops) {
       if (!importDoc) break;
-      const bytes = await fs.readBytes(d.path);
-      if (!bytes) continue;
+      if (!retry && before[d.path]) { fails[d.path] = before[d.path]; continue; }
       const name = baseOf(d.path);
-      const id = await importDoc(name, bytes, nameOf(d.folder), d.hint || '');
-      if (!id) continue;
-      // A hand-made reading directory goes first, so the new one can take its name.
-      if (d.dir) await fs.remove(d.dir); else await fs.remove(d.path);
-      const m = await linked(id) || await writeReading((await store.listReadings()).find(x => x.id === id));
-      await fs.writeBytes(`${m.dir}/original.${name.split('.').pop().toLowerCase()}`, bytes);
-      out.imported++;
+      let id;
+      try {
+        const bytes = await fs.readBytes(d.path);
+        if (!bytes) continue;
+        id = contentId(bytes);
+        const have = await linked(id);
+        if (have && await alive(have.dir)) {
+          // Already in the library with this very file kept beside it: the copy goes.
+          const kept = await readOriginal(id);
+          if (kept && kept.bytes.length === bytes.length) { await clear(d); out.duplicates++; continue; }
+        }
+        if ((await store.listReadings()).some(x => x.id === id)) id = '';   // same file, but its original is missing: keep both
+        id = await importDoc(name, bytes, nameOf(d.folder), d.hint || '', id);
+        if (!id) throw new Error('No readable text found in it.');
+        await adoptDrop(d, id, name, bytes);
+        out.imported++;
+      } catch (e) { fails[d.path] = String((e && e.message) || e).slice(0, 200); }
+    }
+    if (json(fails) !== json(before)) await store.setKV('dropFails', fails);
+    out.failed = Object.entries(fails).map(([path, why]) => ({ path, name: baseOf(path), why }));
+
+    // A reading's leftover directory (its place saved after it moved) goes once the reading is safe elsewhere.
+    local = await store.listReadings();
+    for (const s of strays) {
+      const id = (/\((\w+)\)$/.exec(s.path) || [])[1], m = id && local.find(x => x.id === id);
+      if (m && m.lib === lib.id && m.dir && m.dir !== s.path && await alive(m.dir)) await fs.remove(s.path);
     }
     return out;
+  }
+
+  // Take a dropped file out of the folder, and its subfolder if that leaves it empty.
+  async function clear(d) {
+    await fs.remove(d.dir || d.path);
+    for (let p = d.sub; p && p.includes('/'); p = parentOf(p)) {
+      if ((await fs.list(p)).length) break;
+      await fs.remove(p);
+    }
+  }
+  // The new reading's directory is written, original included, before the dropped file goes.
+  async function adoptDrop(d, id, name, bytes) {
+    // A hand-made reading directory goes first, so the new one can take its name.
+    if (d.dir) await fs.remove(d.dir);
+    const m = await linked(id) || await writeReading((await store.listReadings()).find(x => x.id === id));
+    await fs.writeBytes(`${m.dir}/original.${name.split('.').pop().toLowerCase()}`, bytes);
+    if (!d.dir) await clear(d);
   }
 
   async function writeStateNow(id) {
     pending.delete(id);
     let m = await linked(id);
-    if (!m) return;
+    if (!m || !(await alive(m.dir))) return;   // moved or not downloaded: the next sync sorts it out
     m = await place(m);
     await fs.writeText(`${m.dir}/state.json`, json(stateDoc(m, device)));
   }
@@ -390,7 +487,7 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
     },
     notes: (readingId, deletedId) => run(async () => {
       const m = await linked(readingId);
-      if (m) await syncNotes(m, deletedId ? { [deletedId]: now() } : null);
+      if (m && await alive(m.dir)) await syncNotes(m, deletedId ? { [deletedId]: now() } : null);
     }),
     remove: meta => run(async () => { const lib = await libInfo(); if (meta && meta.lib === lib.id && meta.dir) await fs.remove(meta.dir); }),
     folders: () => run(async () => {
@@ -411,7 +508,8 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
   }
 
   return {
-    scan: () => run(scan),
+    scan: retry => run(() => scan(retry)),
+    peek: () => run(peek),
     readOriginal: id => run(() => readOriginal(id)),
     mirror,
     flush: () => { for (const id of [...pending.keys()]) mirror.state(id, true); return chain; },

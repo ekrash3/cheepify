@@ -151,6 +151,7 @@ await check('voices get normalized text; the reader shows it as written', async 
 
 await check('reader parity: contents, double-tap, long-press menu and skip, sleep timer, mini player', async () => {
   if (!(await page.$eval('#reader', r => r.hidden))) await click('#back');
+  if (await page.$eval('#addbox', b => b.hidden)) await click('#addtog');
   await page.fill('#ptitle', 'Parity');
   await page.fill('#paste', 'Chapter 1\n\nFirst chapter sentence one. First chapter sentence two. Sponsored content 1.\n\nChapter 2\n\nSecond chapter sentence one. Second chapter sentence two. Sponsored content 2.\n\nChapter 3\n\nThird chapter sentence one. Third chapter sentence two.');
   await click('#go');
@@ -213,6 +214,8 @@ await check('reader parity: contents, double-tap, long-press menu and skip, slee
 await check('pronunciation: from the long-press word, applied to the voice, listed in Settings', async () => {
   if (await page.$eval('#reader', r => r.hidden)) await click('#mopen');
   const i = await page.$$eval('#art span[data-i]', s => +s.find(e => e.textContent.startsWith('Second chapter sentence one')).dataset.i);
+  // Coming back to the reader scrolls to the current sentence: measure once that has settled.
+  await page.evaluate(async () => { let y = -1, same = 0; while (same < 5) { await new Promise(r => setTimeout(r, 60)); same = scrollY === y ? same + 1 : 0; y = scrollY; } });
   // Right-click (desktop) or long press (touch) on the word "Second".
   const pt = await page.$eval(`#art span[data-i="${i}"]`, e => { const r = document.createRange(); r.setStart(e.firstChild, 2); r.setEnd(e.firstChild, 3); const b = r.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; });
   if (IS.touch) {
@@ -387,7 +390,7 @@ await check('library folder (Chromium): saves readings, imports a dropped file, 
 
   // Moving it back to no folder in the app moves its directory back to the top level.
   await page.$eval('[data-tog="From my phone"]', e => e.click());
-  await page.waitForSelector(`[data-mv="${row.id}"]`);
+  await page.waitForSelector(`[data-mv="${row.id}"]`, { state: "attached" });
   await page.evaluate(id => { const s = document.querySelector(`[data-mv="${id}"]`); s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true })); }, row.id);
   await waitFor(async () => {
     const lib = await (await navigator.storage.getDirectory()).getDirectoryHandle('Cheepify');
@@ -552,6 +555,7 @@ await check('folders: list, hold-drag to move and reorder, rename, complete', as
   assert.ok(!dirs.some(d => d.startsWith('Course A')), JSON.stringify(dirs));
   }
   // Mark the reading complete: it disappears until Show completed is on.
+  await tap(`#lib [data-more="${id}"]`);
   await tap(`#lib [data-done="${id}"]`);
   await waitFor(id => !document.querySelector(`#lib li.r[data-r="${id}"]`), id);
   assert.match(await page.$eval('#showdonel', e => e.textContent), /Show completed \(1\)/);

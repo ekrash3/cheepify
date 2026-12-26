@@ -1,42 +1,9 @@
 // The iPhone summary, end to end in the page, with a stand-in for the phone's plugin and model:
 // the button, the lengths, progress, two voices handed to the player, saving, cancel, refusals.
 //   node scripts/check-summary.mjs [--shot dir]
-import http from 'node:http';
-import fs from 'node:fs';
-import path from 'node:path';
 import assert from 'node:assert/strict';
-import * as pw from 'playwright';
-const shot = process.argv.includes('--shot') ? process.argv[process.argv.indexOf('--shot') + 1] : '';
-const root = path.resolve('app'), types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/json' };
-const srv = http.createServer((q, r) => {
-  const f = path.join(root, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'));
-  if (!f.startsWith(root) || !fs.existsSync(f)) { r.writeHead(404); return r.end(); }
-  r.writeHead(200, { 'content-type': types[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r);
-}).listen(0);
-await new Promise(ok => srv.once('listening', ok));
-const b = await (process.env.ENGINE === 'chromium' ? pw.chromium : pw.webkit).launch();
-const page = await (await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, serviceWorkers: 'block' })).newPage();
-const errs = []; page.on('pageerror', e => errs.push(e.message));
-await page.addInitScript(() => {
-  const T = window.__t = { loads: [], asks: 0, ended: 0, mode: 'ok', delay: 5, status: { available: true, fixable: false, reason: '' } };
-  const speech = {
-    addListener: async () => ({ remove() {} }),
-    voices: async () => ({ voices: [{ id: 'kokoro:af_heart', name: 'Heart', lang: 'en-US', quality: 3, backend: 'kokoro' }], kokoro: { status: 'ready' } }),
-    load: async o => { T.loads.push(o); }, state: async () => ({}), takeInbox: async () => ({ items: [] }), libInfo: async () => ({}),
-    summaryStatus: async () => T.status, summaryEnd: async () => { T.ended++; },
-    summarize: async q => {
-      T.asks++; await new Promise(r => setTimeout(r, T.delay));
-      if (T.mode === 'refuse2' && /Section 2/.test(q.prompt)) throw Object.assign(new Error('declined'), { code: 'REFUSED' });
-      if (T.mode === 'busy' && T.asks === 1) throw Object.assign(new Error('busy'), { code: 'BUSY' });
-      const line = 'Firms win by being cheaper or by being different.', n = Math.round(q.words / 9), out = [];
-      for (let i = 0; i < n; i += 3) out.push(`${out.length % 2 ? 'B' : 'A'}: ${Array(Math.min(3, n - i)).fill(line).join(' ')}`);
-      return { text: out.join('\n') };
-    },
-  };
-  const any = o => new Proxy(o, { get: (t, k) => k in t ? t[k] : k === 'then' ? undefined : async () => ({}) });
-  window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios', registerPlugin: n => any(n === 'CheepifySpeech' ? speech : { addListener: async () => ({ remove() {} }) }) };
-});
-await page.goto(`http://localhost:${srv.address().port}/`);
+import { phone, shot } from './phone-stub.mjs';
+const { page, errs, name, close } = await phone();
 const add = async () => {
   await page.evaluate(async () => {
     const store = await import('./js/store.js'), { toReading, head } = await import('./js/text.js');
@@ -86,5 +53,5 @@ await page.evaluate(() => { __t.status = { available: false, fixable: true, reas
 await page.click('#sumbtn');
 assert.ok(await page.isHidden('#sumgo') && /Turn on/.test(await page.textContent('#sumstatus')));
 assert.deepEqual(errs, []);
-console.log('Summary check passed (' + b.browserType().name() + ')');
-await b.close(); srv.close();
+console.log('Summary check passed (' + name + ')');
+await close();
