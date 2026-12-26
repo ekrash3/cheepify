@@ -23,3 +23,8 @@ test('App Store basics: one version everywhere, privacy manifest bundled, opaque
 test('PDF.js never evaluates code from a PDF (CVE-2024-4367)', () => {
   assert.match(read('app/js/importers.js'), /isEvalSupported: false/);
 });
+
+test('every id in the page is used once', () => {
+  const ids = [...read('app/index.html').matchAll(/ id="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(ids.filter((x, i) => ids.indexOf(x) !== i), []);
+});

@@ -72,7 +72,7 @@ Optional. The folder is the source of truth for readings in it; IndexedDB stays 
 - **Conflicts:** position and title follow the newer `st`. Notes merge by id (newer `t` wins) minus tombstones. The folders list follows the newer `foldersT`, and a folder first seen on a reading is added.
 - **Rescan cost:** known readings read only `state.json` and `notes.json`; `reading.json` is read once per new reading.
 - **Deletes:** a linked reading whose folder is gone is removed locally, except when the listing has no readings at all (folder unavailable), which never wipes the library.
-- Readings already on the device when a folder is chosen are written into it (the plan's "Move my readings there"). "This device only" disconnects and keeps both copies.
+- Readings already on the device when a folder is chosen are written into it (the plan's "Move my readings there"). "Stop syncing" disconnects and keeps both copies.
 
 ## Chrome extension (`extension/`)
 

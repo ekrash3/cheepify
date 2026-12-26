@@ -31,7 +31,7 @@ async function setup(page) {
   await page.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => {});
   await page.waitForSelector('#lib');
   const back = () => page.$eval('#back', e => e.click());
-  const paste = async (title, text) => { await page.fill('#ptitle', title); await page.fill('#paste', text); await page.$eval('#go', e => e.click()); await page.waitForSelector('#reader:not([hidden])'); await back(); };
+  const paste = async (title, text) => { await page.evaluate(() => { if (document.getElementById('addbox').hidden) document.getElementById('addtog').click(); }); await page.fill('#ptitle', title); await page.fill('#paste', text); await page.$eval('#go', e => e.click()); await page.waitForSelector('#reader:not([hidden])'); await back(); };
   const file = async name => { await page.setInputFiles('#file', path.join(FIX, name)); await page.waitForSelector('#reader:not([hidden])'); await back(); };
   // Folders, then readings filed into them.
   for (const f of ['Strategy', 'Operations']) {

@@ -116,6 +116,14 @@ Newest context first within each section. Dates are when the thing was learned o
 - **iOS 26 and 27 use different error types** for the same problems, so errors are told apart by the case's name.
 - **Reading text goes in the prompt, never the instructions:** the model puts instructions first, and a reading can contain anything.
 
+## Shared folder
+
+- **Rehearse sync changes on a copy of a real library.** It found a stray `state.json` directory listed as a folder: a place saved after the reading had moved recreated the old directory. State is now only written where `reading.json` still is.
+- **Isolate every file.** One exception in the scan loop used to stop everything after it, on every sync.
+- **Ids for dropped files come from their bytes,** so two devices importing at once make the same reading.
+- **WebKit crashes at random on some two-core machines** ("Page crashed" on a blank page). `taskset -c 0 npm run check` avoids it.
+- **`check:kokoro` expects a machine that keeps up with speech.** Where the benchmark is slower than real time, the stall, mobile data and locked highlight checks fail.
+
 ## Process notes
 
 - **The maintainer works across this chat (planning) and Claude Code on his Mac (building).** Plans go in `docs/*.md` and issues; Claude Code builds from them and reports a phone test list.

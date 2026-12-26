@@ -12,7 +12,7 @@ const text = 'Strategy is about choosing what not to do. A firm that tries every
 
 // A new phone: the add box is open and says how to connect.
 await page.waitForSelector('#pcgo:not([hidden])');
-assert.match(await page.textContent('#pct'), /iCloud Drive/);
+assert.match(await page.textContent('#pcwhat'), /iCloud Drive/);
 await put('Strategy/Article.txt', text);
 await page.click('#pcgo');
 await page.waitForFunction(() => /Article/.test(document.querySelector('#lib').textContent) || document.querySelector('#lib .caret'));
@@ -53,6 +53,15 @@ await page.waitForFunction(() => /Choosing What Not to Do/.test(document.querySe
 await page.getByText('Choosing What Not to Do', { exact: true }).first().click();
 await page.waitForFunction(() => __t.loads.length && /choosing what not to do/.test(__t.loads.at(-1).sentences[0]));
 await page.click('#back');
+
+// Several files at once: all filed, none opened in turn, and the bad one still explained.
+await page.setInputFiles('#file', [
+  { name: 'one.txt', mimeType: 'text/plain', buffer: Buffer.from(text + ' One.') },
+  { name: 'bad.pdf', mimeType: 'application/pdf', buffer: Buffer.from('nope') },
+  { name: 'two.txt', mimeType: 'text/plain', buffer: Buffer.from(text + ' Two.') }]);
+await page.waitForFunction(() => /Added 2 readings\. .*bad\.pdf/.test(document.querySelector('#status').textContent));
+assert.ok(await page.isHidden('#reader'));
+await page.waitForFunction(() => JSON.stringify(__t.files()).includes('two/original.txt'));
 
 // The phone loses the folder: it says so, and nothing is deleted.
 const n = await page.evaluate(() => document.querySelectorAll('#lib [data-id], #lib .items > li').length);

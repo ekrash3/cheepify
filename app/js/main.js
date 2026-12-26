@@ -33,7 +33,8 @@ const prefs = Object.assign({ rate: 1, voice: '', fs: 20, folder: 'all', kokoro:
 if (DEBUG_URL) prefs.kdebug = true;
 const savePrefs = () => { try { localStorage.setItem(PKEY, JSON.stringify(prefs)); } catch {} };
 if (DEBUG_URL) savePrefs(); // keep it on through reloads; untick it in Voices to turn it off
-const setStatus = (t, err) => { $('status').textContent = t; $('status').className = 'status' + (err ? ' err' : ''); };
+const status = (t, err) => { $('status').textContent = t; $('status').className = 'status' + (err ? ' err' : ''); };
+const setStatus = status;
 const pnote = t => { $('pnote').textContent = t; };
 pnote(IDLE_NOTE);
 const optId = k => 'o' + k[0].toUpperCase() + k.slice(1);
@@ -93,7 +94,7 @@ function readingRow(d) {
   if (d.done) bits.unshift('Completed');
   if (renId === d.id) return `<li class="r" data-r="${esc(d.id)}"><span class="ren"><input class="field" id="rtitle" type="text" maxlength="140" aria-label="Title" value="${esc(d.title)}"><button class="pill sm" data-rsave="${esc(d.id)}">Save</button><button class="ghost sm" data-rcancel="1">Cancel</button></span></li>`;
   const more = moreId === d.id;
-  return `<li class="r${d.done ? ' done' : ''}" data-r="${esc(d.id)}"><button class="open" data-id="${esc(d.id)}"><span class="t">${esc(d.title)}</span><span class="m">${bits.join(' · ')}</span><span class="bar"><i style="width:${pc}%"></i></span></button><button class="more" data-more="${esc(d.id)}" aria-expanded="${more}" aria-label="More for ${esc(d.title)}">⋯</button><span class="act"${more ? '' : ' hidden'}>${folders.length ? `<select data-mv="${esc(d.id)}" aria-label="Move to folder">${fopts(folders.includes(d.folder) ? d.folder : '')}</select>` : ''}<button class="x" data-done="${esc(d.id)}">${d.done ? 'Not done' : 'Mark complete'}</button><button class="x" data-ren="${esc(d.id)}">Rename</button>${library && d.dir ? `<button class="x" data-reread="${esc(d.id)}" title="Import the original file again with the latest reading fixes; keeps your place and notes">Re-read original</button>` : ''}<button class="x${pendingDel === d.id ? ' warn' : ''}" data-del="${esc(d.id)}">${pendingDel === d.id ? 'Sure?' : 'Remove'}</button></span></li>`;
+  return `<li class="r${d.done ? ' done' : ''}" data-r="${esc(d.id)}"><button class="open" data-id="${esc(d.id)}"><span class="t">${esc(d.title)}</span><span class="m">${bits.join(' · ')}</span><span class="bar"><i style="width:${pc}%"></i></span></button><button class="more" data-more="${esc(d.id)}" aria-expanded="${more}" aria-label="More for ${esc(d.title)}">⋯</button><span class="act"${more ? '' : ' hidden'}>${folders.length ? `<select data-mv="${esc(d.id)}" aria-label="Move to folder">${fopts(folders.includes(d.folder) ? d.folder : '')}</select>` : ''}<button class="x" data-done="${esc(d.id)}">${d.done ? 'Not done' : 'Mark complete'}</button><button class="x" data-ren="${esc(d.id)}">Rename</button>${library && d.dir ? `<button class="x" data-reread="${esc(d.id)}" title="Import the original file again with the latest reading fixes; keeps your place and notes">Re-read original</button>` : ''}<button class="x${pendingDel === d.id ? ' warn' : ''}" data-del="${esc(d.id)}">${pendingDel === d.id ? (library && d.dir ? 'Remove here and from the folder?' : 'Remove for good?') : 'Remove'}</button></span></li>`;
 }
 function folderSection(f, items, label) {
   // Folders start closed; Unfiled starts open, so new readings are in view.
@@ -105,9 +106,9 @@ function folderSection(f, items, label) {
     + `</div>${open ? `<ul class="items">${items.length ? items.map(readingRow).join('') : '<li class="empty">Empty. Hold a reading and drag it here, or pick this folder under "Add to".</li>'}</ul>` : ''}</li>`;
 }
 // Readings come first once there are any: the add box and the settings open from their buttons.
-// On a wide window there is room for the add box (it's also where files are dropped), so it stays.
+// A file can be dropped anywhere on the page, open or not.
 let addOpen = null, setOpen = false;
-const addShown = () => addOpen ?? (!lib.length || (!NATIVE && !IS_EXT && innerWidth >= 900));
+const addShown = () => addOpen ?? !lib.length;
 function renderPanels() {
   $('addbox').hidden = !addShown();
   $('addtog').textContent = addShown() ? 'Close' : 'Add';
@@ -446,7 +447,7 @@ async function openDoc(id, paras, meta, opts = {}) {
   if (!opts.attach) stopAll();
   if (paras) skips = opts.skips || [];
   else ({ paras, skips } = await store.getTextRow(id));
-  doc = { ...meta };
+  doc = { ...meta }; $('pndone').hidden = true;
   docParas = paras;
   S = paras.flat();
   SP = S.map(spk);
@@ -633,6 +634,19 @@ let posT = null;
 function queuePos() { if (!doc) return; doc.pos = cur; clearTimeout(posT); posT = setTimeout(flushPos, 1500); }
 function flushPos() { clearTimeout(posT); if (doc) store.patchReading(doc.id, { pos: doc.pos, updated: Date.now() }, true).catch(() => {}); }
 
+// The end of a reading: play starts it over, and marking it complete is one tap.
+let ended = '';
+function finished() {
+  ended = doc ? doc.id : '';
+  const d = doc && lib.find(x => x.id === doc.id);
+  $('pndone').hidden = !d || !!d.done;
+  pnote('Finished. Play starts it again.');
+}
+$('pndone').onclick = async () => {
+  $('pndone').hidden = true;
+  if (doc) { await store.patchReading(doc.id, { done: true, doneAt: Date.now() }); pnote('Marked complete. Turn on Show completed in your readings to see it.'); }
+};
+
 // ---------- engines ----------
 const hooks = {
   onStart() { heard = true; clearTimeout(watchT); },
@@ -656,7 +670,7 @@ const hooks = {
     }
     return true;
   },
-  onEnd() { heard = true; cur = S.length - 1; playing = false; icon(); releaseLock(); mark(); flushPos(); clearSleep(); pnote('Finished.'); },
+  onEnd() { heard = true; cur = S.length - 1; playing = false; icon(); releaseLock(); mark(); flushPos(); clearSleep(); finished(); },
   onError(msg) {
     logErr('voice: ' + msg);
     // A stalled natural voice: restart it once on a single thread, then offer a device voice.
@@ -676,7 +690,7 @@ const hooks = {
     if (!doc) return;
     if (typeof d.index === 'number') cur = Math.min(d.index, S.length - 1);
     playing = !!d.playing; icon(); mark(true); flushPos();
-    if (d.reason === 'ended') { clearSleep(); pnote('Finished.'); }
+    if (d.reason === 'ended') { clearSleep(); finished(); }
     else if (d.reason === 'sleep') { clearSleep(); pnote('The sleep timer stopped playback. Sleep well.'); }
     else if (d.reason === 'interrupted') pnote('Paused for a call or Siri. It picks up again afterwards.');
     else pnote(IDLE_NOTE);
@@ -724,6 +738,8 @@ function releaseLock() { try { lock && lock.release(); lock = null; } catch {} }
 function icon() { $('ppath').setAttribute('d', playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5v14l11-7z'); $('pp').setAttribute('aria-label', playing ? 'Pause' : 'Play'); updateMini(); liveMediaSession(); }
 function play() {
   if (!doc) return;
+  if (ended === doc.id && cur >= S.length - 1) { cur = 0; mark(true); }
+  ended = ''; $('pndone').hidden = true;
   if (lk && lkAudio.ended) exitLocked();   // past the prepared audio: carry on with the live voice
   if (lk) { lkAudio.play().catch(e => pnote("Couldn't play the prepared audio: " + e.message)); return; }
   // The natural voice can't keep up live here: play never waits on it. The best device voice
@@ -1904,15 +1920,25 @@ function importError(f, e) {
   if (e && /InvalidPDF|Invalid PDF|zip|central directory|corrupted|end of data/i.test((e.name || '') + ' ' + (e.message || ''))) return `Couldn't open "${f.name}". The ${kind} may be damaged, or it isn't really a ${kind}.`;
   return `Couldn't read "${f.name}": ${(e && e.message) || 'unknown error'}.`;
 }
+// One file opens when it's ready. Several are filed without opening each in turn, and every
+// problem is still on screen at the end.
 async function importFiles(files) {
+  const several = files.length > 1, wrong = [];
+  let added = 0;
+  const say = (t, err) => { if (err) wrong.push(t); status(several && t && !err ? `${added + wrong.length + 1} of ${files.length}: ${t}` : t, err); };
   for (const f of files) {
-    if (f.size > MAX_MB * 1024 * 1024) { setStatus(`"${f.name}" is ${Math.round(f.size / 1048576)} MB. Cheepify handles files up to ${MAX_MB} MB; try splitting it, or a smaller export.`, true); continue; }
+    if (f.size > MAX_MB * 1024 * 1024) { say(`"${f.name}" is ${Math.round(f.size / 1048576)} MB. Cheepify handles files up to ${MAX_MB} MB; try splitting it, or a smaller export.`, true); continue; }
     try {
-      const r = await readFile(f, cleanup(), setStatus);
-      if (!r.paras.length && /\.pdf$/i.test(f.name)) { setStatus(`"${f.name}" looks like scanned pages with no text in them, so there's nothing to read aloud. Run it through text recognition (OCR) first, for example Adobe Acrobat's Scan & OCR or a free OCR app, then add the result.`, true); continue; }
-      await addReading(bestTitle(r), r.paras, 'file', '', { note: r.note, original: library ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null });
+      const r = await readFile(f, cleanup(), say);
+      if (!r.paras.length && /\.pdf$/i.test(f.name)) { say(`"${f.name}" looks like scanned pages with no text in them, so there's nothing to read aloud. Run it through text recognition (OCR) first, for example Adobe Acrobat's Scan & OCR or a free OCR app, then add the result.`, true); continue; }
+      if (!r.paras.length) { say(`There's no readable text in "${f.name}".`, true); continue; }
+      if (await addReading(bestTitle(r), r.paras, 'file', '', { open: !several, note: r.note, original: library ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null })) added++;
     }
-    catch (e) { setStatus(importError(f, e), true); }
+    catch (e) { say(importError(f, e), true); }
+  }
+  if (several) {
+    if (added) { addOpen = null; renderPanels(); }
+    status([added && `Added ${added} reading${added === 1 ? '' : 's'}.`, ...wrong].filter(Boolean).join(' '), wrong.length > 0);
   }
 }
 $('file').onchange = e => { importFiles([...e.target.files]); e.target.value = ''; };
@@ -2145,7 +2171,7 @@ function libUi(note, err) {
     : NATIVE ? 'Add files from your computer too. <button class="linkish" data-connect="1">Connect</button>' : '';
   $('pcbox').hidden = false;
   $('pch').textContent = NATIVE ? 'From your computer' : 'Listen on your phone';
-  $('pct').textContent = library
+  $('pcwhat').textContent = library
     ? NATIVE ? `On your computer, save or drag files into the ${libName} folder (in iCloud Drive, Google Drive or Dropbox, wherever you put it). They show up here within a minute.`
       : `Anything you add here shows up in Cheepify on your iPhone, if it uses the same ${libName} folder. You can also drop files straight into that folder.`
     : NATIVE ? 'Pick a folder in iCloud Drive, Google Drive or Dropbox. Files you put in it on your computer show up here, and your place and notes stay the same on both.'

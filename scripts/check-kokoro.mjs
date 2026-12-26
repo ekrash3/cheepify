@@ -46,7 +46,7 @@ for (const [label, E] of Object.entries(ENGINES)) {
   });
 
   await check(PHONE ? 'Heart on a phone: play reads with a device voice at once; Locked listening downloads Heart and plays it' : 'first play: the model downloads (with progress), then Heart plays', async () => {
-    await page.fill('#ptitle', 'Kokoro check');
+    await page.evaluate(() => { if (document.getElementById('addbox').hidden) document.getElementById('addtog').click(); }); await page.fill('#ptitle', 'Kokoro check');
     await page.fill('#paste', 'The quick brown fox jumps over the lazy dog. It was 1985, and prices rose 12%. Then the reading ends here.');
     await page.$eval('#go', e => e.click());
     await page.waitForSelector('#reader:not([hidden])');
@@ -80,7 +80,7 @@ for (const [label, E] of Object.entries(ENGINES)) {
     const watch = setInterval(async () => { try { notes.add(await page.$eval('#pnote', e => e.textContent)); } catch {} }, 250);
     const t0 = Date.now();
     await page.$eval('#pp', e => e.click());
-    await page.waitForFunction(() => document.getElementById('pnote').textContent === 'Finished.', null, { timeout: 10 * 60000 });
+    await page.waitForFunction(() => document.getElementById('pnote').textContent.startsWith('Finished.'), null, { timeout: 10 * 60000 });
     clearInterval(watch);
     console.log(`      first play to the end: ${((Date.now() - t0) / 1000).toFixed(1)} s; notes seen: ${[...notes].filter(n => /Download|ready/i.test(n)).slice(0, 3).join(' | ')}`);
     assert.ok(![...notes].some(n => /reading for this session/.test(n)), 'fell back to a device voice: ' + [...notes].join(' | '));
@@ -162,6 +162,7 @@ for (const [label, E] of Object.entries(ENGINES)) {
     await p3.evaluate(() => { window.__notes = []; new MutationObserver(() => window.__notes.push(document.getElementById('pnote').textContent)).observe(document.getElementById('pnote'), { childList: true, characterData: true, subtree: true }); });
     // Loaded in the background (as on any later visit), so the 3-second rule isn't what's tested here.
     await p3.waitForFunction(() => /downloaded and works offline/.test(document.getElementById('kstatus').textContent), null, { timeout: 120000 });
+    await p3.evaluate(() => { if (document.getElementById('addbox').hidden) document.getElementById('addtog').click(); });
     await p3.fill('#paste', 'Strategy is about combining activities so that they fit and reinforce each other, which locks out imitators and creates a chain that is as strong as its strongest link. A short second sentence.');
     await p3.$eval('#go', e => e.click());
     await p3.waitForSelector('#reader:not([hidden])');
@@ -169,7 +170,7 @@ for (const [label, E] of Object.entries(ENGINES)) {
     await p3.$eval('#pp', e => e.click());
     await p3.waitForFunction(() => window.__notes.some(n => /restarting on a single/.test(n)), null, { timeout: 120000 })
       .catch(async e => { throw new Error(e.message + ' notes: ' + JSON.stringify(await p3.evaluate(() => [...new Set(window.__notes)]))); });
-    await p3.waitForFunction(() => document.getElementById('pnote').textContent === 'Finished.', null, { timeout: 180000 });
+    await p3.waitForFunction(() => document.getElementById('pnote').textContent.startsWith('Finished.'), null, { timeout: 180000 });
     console.log(`      stalled, restarted on one thread, finished in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
     assert.equal(await p3.evaluate(() => JSON.parse(localStorage.getItem('cheepify.prefs')).kThreads), 1);
     const line = await p3.$eval('#kdebug', e => e.textContent);
@@ -185,6 +186,7 @@ for (const [label, E] of Object.entries(ENGINES)) {
     await p2.goto(APP);
     await p2.evaluate(() => { const p = JSON.parse(localStorage.getItem('cheepify.prefs') || '{}'); delete p.kokoroOk; p.voice = 'k:af_heart'; localStorage.setItem('cheepify.prefs', JSON.stringify(p)); });
     await p2.reload(); await p2.waitForSelector('#lib');
+    await p2.evaluate(() => { if (document.getElementById('addbox').hidden) document.getElementById('addtog').click(); });
     await p2.fill('#paste', 'A second reading for the data saver check. It has two sentences.');
     await p2.$eval('#go', e => e.click());
     await p2.waitForSelector('#reader:not([hidden])');

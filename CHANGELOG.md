@@ -5,6 +5,19 @@
 **Summaries**
 - iPhone with Apple Intelligence (iOS 26 and later): **Summary** under a reading's title makes a 5, 10 or 20 minute version, talked through by two voices. Apple's model writes it on the phone, so it's free and nothing is uploaded. It's saved as its own reading, so Contents, the sleep timer, locked playback and audio export all work.
 
+**From your computer to your phone**
+- Files saved in the shared folder are picked up while the library is open, within about 20 seconds of reaching the phone, with no pull.
+- One damaged file no longer stops the rest. Files that can't be added stay put, and Cheepify says which and why.
+- Subfolders and photos in the folder are read. A scan with no text waits for the iPhone, which can read it.
+- The same file on two devices is one reading. Moves made in Finder stick. Leftover folders are cleaned up.
+- If the phone loses the folder it says so, with a Reconnect button.
+
+**A simpler home screen**
+- Your readings come first. Add and Settings open from buttons, and a reading's actions are behind one button.
+- Rename a reading, search your readings (8 or more), drop files anywhere on the page, and add several at once.
+- iPhone: paste a link to add a web article.
+- At the end of a reading, Play starts it again and Mark complete is one tap.
+
 **Getting ready for the App Store**
 - iPhone: scans with no text in them, photos and screenshots are read with on-device text recognition.
 - iPhone: a new pronunciation engine with no GPL code. Names like Sony and Klein are right, and no word is skipped.
