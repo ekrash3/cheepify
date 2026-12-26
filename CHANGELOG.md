@@ -2,6 +2,9 @@
 
 ## 1.4.0 (unreleased)
 
+**Summaries**
+- iPhone with Apple Intelligence (iOS 26 and later): **Summary** under a reading's title makes a 5, 10 or 20 minute version, talked through by two voices. Apple's model writes it on the phone, so it's free and nothing is uploaded. It's saved as its own reading, so Contents, the sleep timer, locked playback and audio export all work.
+
 **Getting ready for the App Store**
 - iPhone: scans with no text in them, photos and screenshots are read with on-device text recognition.
 - iPhone: a new pronunciation engine with no GPL code. Names like Sony and Klein are right, and no word is skipped.

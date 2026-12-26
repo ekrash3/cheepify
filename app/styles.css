@@ -19,6 +19,9 @@ button{cursor:pointer}
 .drop.on{border-color:var(--ink)}
 .drop strong{font-size:19px}
 .pill{min-height:44px;padding:0 20px;border-radius:999px;border:0;background:var(--btn);color:var(--btnink);font-weight:700}
+.pill.off{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}
+.sumrow:has([hidden]){display:none}
+.sumrow{margin:0 0 14px}
 .pill.sm{min-height:36px;padding:0 14px;font-size:14px}
 .ghost{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:transparent}
 .or{color:var(--mute);text-align:center;margin:18px 0 10px;font-size:14px}

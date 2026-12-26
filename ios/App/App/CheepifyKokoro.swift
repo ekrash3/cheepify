@@ -29,6 +29,12 @@ enum KokoroVoices {
     }
 
     static let defaultKey = "af_heart"
+    /// The second voice of a two-voice reading: Michael, or Heart when the first is a man's voice.
+    static func partner(of sid: Int) -> Int {
+        let key = all.first { $0.sid == sid }?.key ?? ""
+        return key.dropFirst().first == "m" ? 3 : 16
+    }
+
     static func sid(for key: String) -> Int? { all.first { $0.key == key }?.sid }
 }
 
@@ -378,6 +384,9 @@ final class KokoroPlayer {
     var paraEnds = Set<Int>()
     var readingId = ""
     var sid = 3
+    /// Sentences the second voice speaks (summaries).
+    var alt = Set<Int>()
+    private func sid(at i: Int) -> Int { alt.contains(i) ? KokoroVoices.partner(of: sid) : sid }
     var speed: Float = 1
 
     /// Seconds of audio to keep generated ahead of playback.
@@ -416,7 +425,7 @@ final class KokoroPlayer {
         startSentence = i
         nextSentence = i
         let whole = Pieces.of(sentences[i], fast: false)
-        let parts = whole.allSatisfy({ cache.has(readingId, AudioCache.key($0, sid: sid, speed: speedKey)) }) ? whole : Pieces.of(sentences[i], fast: true)
+        let parts = whole.allSatisfy({ cache.has(readingId, AudioCache.key($0, sid: sid(at: i), speed: speedKey)) }) ? whole : Pieces.of(sentences[i], fast: true)
         for (k, t) in parts.enumerated() {
             plan.append(Unit(sentence: i, text: t, first: k == 0, last: k == parts.count - 1, lead: k == 0 ? 0 : Pieces.gap))
         }
@@ -476,7 +485,7 @@ final class KokoroPlayer {
         }
         let u = plan.removeFirst()
         busy = true
-        let t = token, sid = self.sid, speed = speedKey, reading = readingId
+        let t = token, sid = self.sid(at: u.sentence), speed = speedKey, reading = readingId
         let key = AudioCache.key(u.text, sid: sid, speed: speed)
         let deliver: ([Float]) -> Void = { samples in
             DispatchQueue.main.async {

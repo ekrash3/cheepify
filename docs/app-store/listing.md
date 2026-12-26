@@ -19,6 +19,8 @@ text to speech,read aloud,pdf reader,tts,epub,study,textbook,dyslexia,adhd,scan,
 **Description**
 NAME reads your documents aloud in a natural voice, free.
 
+Short on time? On iPhones with Apple Intelligence, turn a long reading into a 5, 10 or 20 minute summary, talked through by two voices.
+
 No subscription. No account. No listening limit. The voice runs on your iPhone, so it works offline and what you read stays with you.
 
 MADE FOR MESSY READINGS
@@ -50,6 +52,7 @@ No sign-in is needed. On first launch, open the sample reading and press play.
 
 - **Background audio:** the app reads documents aloud continuously, with lock-screen controls. To test, press play and lock the phone.
 - **Background task:** saving a reading as an audio file starts only when the user taps Audio, then Start export, and shows its progress.
+- **Summaries** use Apple's Foundation Models framework on the device, need Apple Intelligence, and open by saying they are computer-written and can be wrong. The button is hidden on other iPhones.
 - **Voice and text recognition run on the device.** The app has no server, no accounts, no analytics and no purchases.
 - **Content comes from the user:** their own files, or a page address they enter or share. The app has no catalog and doesn't get around paywalls.
 - **Native parts:** on-device neural speech, lock-screen playback, text recognition, share extension, Files and iCloud Drive folder access.

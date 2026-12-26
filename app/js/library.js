@@ -40,7 +40,7 @@ export function slug(title, id) {
 }
 
 // What reading.json holds: written at import, rewritten only when the text changes.
-const TEXT_KEYS = ['id', 'title', 'source', 'url', 'created', 'n', 'words', 'chapters', 'outline', 'imp'];
+const TEXT_KEYS = ['id', 'title', 'source', 'url', 'created', 'n', 'words', 'chapters', 'outline', 'alt', 'imp'];
 export function readingDoc(meta, paras, skips) {
   const out = { format: FORMAT };
   for (const k of TEXT_KEYS) if (meta[k] !== undefined) out[k] = meta[k];
@@ -218,7 +218,7 @@ export function createLibrary(fs, store, { device = '', importDoc, now = () => D
     if (!rj || !rj.id || !Array.isArray(rj.paras)) return null;
     const st = parse(await fs.read(`${dir}/state.json`)) || {};
     const lib = await libInfo();
-    const meta = { id: rj.id, title: st.title || rj.title, folder, n: rj.n, words: rj.words, chapters: rj.chapters, outline: rj.outline,
+    const meta = { id: rj.id, title: st.title || rj.title, folder, n: rj.n, words: rj.words, chapters: rj.chapters, outline: rj.outline, ...(rj.alt ? { alt: rj.alt } : {}),
       pos: st.pos || 0, done: !!st.done, doneAt: st.doneAt || 0, notes: 0, updated: st.updated || rj.created || now(), st: st.st || 0, source: rj.source || '', url: rj.url || '', created: rj.created, imp: rj.imp || 0, dir, lib: lib.id };
     await store.addReading(meta, rj.paras, rj.skips || []);
     const nj = parse(await fs.read(`${dir}/notes.json`));

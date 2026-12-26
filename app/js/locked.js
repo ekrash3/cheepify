@@ -104,7 +104,7 @@ export async function renderSegment({ SP, a, b, paraEnd, gen, Mp3Encoder, job = 
   const push = pcm => { for (let k = 0; k < pcm.length; k += 1152) { const m = enc.encodeBuffer(pcm.subarray(k, k + 1152)); if (m.length) out.push(new Uint8Array(m)); } };
   for (const batch of batches(SP, a, b, paraEnd)) {
     if (job.cancel) throw new Error('cancelled');
-    const d = await gen(batch.map(i => SP[i]));
+    const d = await gen(batch.map(i => SP[i]), batch[0]);
     sr = d.sr;
     if (!enc) enc = new Mp3Encoder(1, sr, 64);
     const parts = d.parts || [d.audio.length];

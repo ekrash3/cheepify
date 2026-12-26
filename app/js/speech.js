@@ -50,6 +50,9 @@ export const KOKORO_VOICES = [
   ['bf_emma', 'Emma', 'UK'], ['bf_isabella', 'Isabella', 'UK'], ['bm_george', 'George', 'UK'], ['bm_fable', 'Fable', 'UK'],
 ];
 
+// The second voice of a two-voice reading (a summary): one that contrasts with the first.
+export const partnerVoice = v => /^.m_/.test(v) ? 'af_heart' : 'am_michael';
+
 let worker = null, ready = null, seq = 0, loadOpts = {};
 const pending = new Map();
 // What the running model reports, and how fast it generates (seconds of work per second of
@@ -151,6 +154,7 @@ export function headOf(t) {
 export function createKokoroEngine(hooks) {
   let ctx = null, src = null, tok = 0, voice = 'af_heart', rate = 1, cache = new Map(), S = [];
   const key = i => `${i}|${voice}|${rate}`;
+  const voiceAt = i => this_.alt && this_.alt.has(i) ? partnerVoice(voice) : voice;
   const toBuffer = (y, d, gapSec) => {
     const gap = Math.round(d.sr * gapSec);
     const buf = ctx.createBuffer(1, y.length + gap, d.sr);
@@ -166,13 +170,13 @@ export function createKokoroEngine(hooks) {
     const paraEnd = this_.paraEnd || new Set();
     const head = first ? headOf(S[i]) : null;
     if (head) {
-      const a = generate(head[0], voice, rate).then(d => toBuffer(polish(d.audio, d.sr), d, 0.04));
-      const b = a.then(() => generate(head[1], voice, rate)).then(d => toBuffer(polish(d.audio, d.sr), d, pauseAfter(S[i], paraEnd.has(i)) / rate));
+      const a = generate(head[0], voiceAt(i), rate).then(d => toBuffer(polish(d.audio, d.sr), d, 0.04));
+      const b = a.then(() => generate(head[1], voiceAt(i), rate)).then(d => toBuffer(polish(d.audio, d.sr), d, pauseAfter(S[i], paraEnd.has(i)) / rate));
       cache.set(key(i), [a, b]);
       return cache.get(key(i));
     }
     const ids = first ? [i] : batches(S, i, Math.min(S.length, i + 6), paraEnd)[0];
-    const p = generate(ids.map(j => S[j]).join(' '), voice, rate).then(d => {
+    const p = generate(ids.map(j => S[j]).join(' '), voiceAt(i), rate).then(d => {
       const parts = splitParts(d.audio, d.sr, ids.map(j => S[j]));
       let off = 0;
       return ids.map((j, k) => {
@@ -188,6 +192,7 @@ export function createKokoroEngine(hooks) {
   const this_ = {
     name: 'kokoro',
     paraEnd: null,   // the reading's paragraph ends (main.js sets it), for pauses and batching
+    alt: null,       // sentences the second voice speaks (never sharing a batch: turns are paragraphs)
     maxRate: 2,
     setVoice(v) { voice = v; cache.clear(); },
     setRate(r) { rate = r; cache.clear(); },

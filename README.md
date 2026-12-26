@@ -18,6 +18,7 @@
 - **Keeps going with the screen locked:** on iPhone, Locked listening prepares the next part as audio, with play, pause and skip on the lock screen.
 - **Notes and a Notebook:** press and hold any sentence to add a note; the Notebook collects them all, searchable, and exports to Markdown.
 - **Library:** folders, progress, a sleep timer that stops at the end of a chapter, MP3 export, and pronunciations you can teach it.
+- **Summaries on iPhone:** a 5, 10 or 20 minute version of a long reading, talked through by two voices and written on the phone (needs Apple Intelligence).
 - **Works offline** once it's open, and installs like an app.
 
 <p>

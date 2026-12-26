@@ -1,4 +1,5 @@
-import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure, inferOutline, outlineAt, includeSkips, excludeSentences, likeSentences, SKIP_LABEL, skipTarget } from './text.js';
+import { DEFAULT_CLEANUP, finishParas, textToParas, htmlParas, toReading, structure, inferOutline, outlineAt, includeSkips, excludeSentences, likeSentences, SKIP_LABEL, skipTarget, head } from './text.js';
+import { summarize, lengthsFor, summaryParas, altSentences } from './summary.js';
 import { setRecognizer, readFile, readPage, loadScript } from './importers.js';
 import { SAMPLE_TITLE, SAMPLE_TEXT } from './sample.js';
 import { speakable, applyPronunciations } from './speak.js';
@@ -7,7 +8,7 @@ import { createLibrary, notesMarkdown } from './library.js';
 import { groupNotes, notebookMarkdown, readingMarkdown, notePct } from './notebook.js';
 import { planRange, estimate, sentenceAt, timeOf, renderSegment, splitParts, segKey, cacheGet, cachePut } from './locked.js';
 import { webFs, nativeFs, webFolderSupported } from './library-fs.js';
-import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, kokoroStats, resetKokoro, KOKORO_VOICES, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
+import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, kokoroStats, resetKokoro, KOKORO_VOICES, partnerVoice, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -333,7 +334,7 @@ const IMPORT_VERSION = 3;
 async function addReading(title, paras, source, url, opts = {}) {
   if (!paras.length) { setStatus('No readable text found.', true); return; }
   const r = toReading(title, paras);
-  const meta = { id: store.newId(), title: r.title, folder: opts.folder ?? $('addto').value, n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '', imp: IMPORT_VERSION };
+  const meta = { id: store.newId(), title: r.title, folder: opts.folder ?? $('addto').value, n: r.n, words: r.words, chapters: r.chapters, outline: r.outline, ...(opts.who ? { alt: altSentences(r.paras, opts.who) } : {}), pos: 0, notes: 0, updated: Date.now(), source: source || '', url: url || '', imp: IMPORT_VERSION };
   try { await store.addReading(meta, r.paras, r.skips); }
   catch (e) {
     setStatus(e && e.name === 'QuotaExceededError'
@@ -384,6 +385,7 @@ function retitle(id, o) {
 // where the mini player shows it; `readerOn` says whether the reader screen is showing.
 // S: sentences as shown; SP: the same sentences as spoken (numbers, dates and abbreviations written out).
 let doc = null, S = [], SP = [], spans = [], cum = [], cur = 0, playing = false, struct = { sections: [], chapters: [] }, paraEnd = new Set();
+let alt = new Set();   // sentences the second voice speaks (summaries)
 let outline = [], readerOn = false, docParas = [], skips = [];
 // opts.attach: the native player already has this reading (the page reloaded): follow it, don't reload it.
 // opts.show: false opens it on the library screen with the mini player.
@@ -408,7 +410,9 @@ async function openDoc(id, paras, meta, opts = {}) {
   if (!meta.outline) laterOutline(id, paras, meta.chapters || []);
   else retitle(id, outline);
   paraEnd = new Set(); { let e = -1; for (const p of paras) { e += p.length; paraEnd.add(e); } }
-  if (kok) kok.paraEnd = paraEnd;
+  alt = new Set(meta.alt || []);
+  if (kok) { kok.paraEnd = paraEnd; kok.alt = alt; }
+  showSummaryButton();
   if (!opts.attach) clearSleep();
   $('doctitle').textContent = doc.title;
   $('seek').max = Math.max(0, S.length - 1);
@@ -422,7 +426,7 @@ async function openDoc(id, paras, meta, opts = {}) {
     mark(); flushPos();
   } else {
     cur = Math.min(doc.pos || 0, S.length - 1);
-    if (nat) nat.load(SP, { start: cur, title: doc.title, id: doc.id, paraEnds: [...paraEnd], open: show });
+    if (nat) nat.load(SP, { start: cur, title: doc.title, id: doc.id, paraEnds: [...paraEnd], alt: [...alt], open: show });
   }
   if (show) showReader(); else showLibrary(true);
   showRate(); loadNotes();
@@ -795,6 +799,78 @@ $('sleepplus').onclick = () => {
 };
 $('sleepoff').onclick = clearSleep;
 
+// ---------- summary in two voices (iPhones with Apple Intelligence) ----------
+// Written on the phone by Apple's model, a piece at a time (summary.js), and saved as its own reading.
+let summing = null, sumState = null, sumMin = 10;
+async function checkSummary() {
+  if (!nat) return;
+  try { sumState = await nat.plugin.summaryStatus(); } catch { sumState = null; }
+  showSummaryButton();
+}
+function showSummaryButton() {
+  // Hidden where the phone can never do it; shown with the reason where a setting or a download is missing.
+  const can = sumState && (sumState.available || sumState.fixable);
+  $('sumbtn').hidden = !(can && doc && doc.source !== 'summary' && lengthsFor(doc.words || 0).length);
+}
+$('sumbtn').onclick = async () => {
+  if (!summing) {
+    await checkSummary();
+    if (!doc || !sumState) return;
+    const opts = lengthsFor(doc.words || 0);
+    if (!opts.includes(sumMin)) sumMin = opts[opts.length - 1];
+    $('sumlens').innerHTML = opts.map(m => `<button class="pill${m === sumMin ? '' : ' off'}" data-min="${m}" aria-pressed="${m === sumMin}">${m} min</button>`).join('');
+    $('sumstatus').textContent = sumState.available ? '' : sumState.reason;
+    $('sumgo').hidden = !sumState.available; $('sumbar').hidden = true; $('sumcancel').textContent = 'Close';
+  }
+  $('sumsheet').hidden = false;
+};
+$('sumlens').onclick = e => {
+  const b = e.target.closest('[data-min]'); if (!b || summing) return;
+  sumMin = +b.dataset.min;
+  for (const x of $('sumlens').children) { const on = x === b; x.classList.toggle('off', !on); x.setAttribute('aria-pressed', on); }
+};
+$('sumhide').onclick = () => { $('sumsheet').hidden = true; };
+$('sumcancel').onclick = () => { if (summing) { summing.cancel = true; $('sumstatus').textContent = 'Stopping…'; } else $('sumsheet').hidden = true; };
+$('sumgo').onclick = async () => {
+  if (summing || !doc) return;
+  const job = summing = { cancel: false, id: doc.id }, minutes = sumMin, title = doc.title, folder = doc.folder || '';
+  const input = { paras: docParas, outline, title, minutes };
+  $('sumgo').hidden = true; $('sumhide').hidden = false; $('sumcancel').textContent = 'Cancel';
+  $('sumbar').hidden = false; $('sumbar').firstElementChild.style.width = '0%';
+  const ask = async q => {
+    for (let tries = 0; ; tries++) {
+      if (job.cancel) throw new Error('cancelled');
+      try { const { text } = await nat.plugin.summarize(q); if (job.cancel) throw new Error('cancelled'); return text; }
+      catch (e) {
+        // Busy, or interrupted while the app was in the background: wait and ask again.
+        if (job.cancel || e.code !== 'BUSY' || tries >= 4) throw e;
+        await new Promise(r => setTimeout(r, 1500 * (tries + 1)));
+      }
+    }
+  };
+  try {
+    const r = await summarize(input, ask, p => {
+      if (job.cancel) return;
+      $('sumbar').firstElementChild.style.width = Math.round(100 * p.done / p.total) + '%';
+      const part = `part ${Math.min(p.total, p.done + 1)} of ${p.total}`;
+      $('sumstatus').textContent = (p.stage === 'read' ? `Reading it through${p.round ? ' again' : ''}, ${part}` : `Writing the summary, ${part}`) + '. Keep Cheepify open; you can hide this and keep reading.';
+    });
+    const { paras, who } = summaryParas(r, title, minutes, head);
+    const left = r.left ? ` ${r.left} part${r.left === 1 ? '' : 's'} of the reading couldn't be summarized and ${r.left === 1 ? 'is' : 'are'} left out.` : '';
+    const stay = !playing && doc && doc.id === job.id && readerOn;
+    const id = await addReading(`${title.slice(0, 118)} (${minutes} min summary)`, paras, 'summary', '', { folder, who, open: stay });
+    $('sumsheet').hidden = true;
+    if (id) { const msg = (stay ? 'Summary ready.' : 'The summary is in your readings.') + left; if (readerOn) pnote(msg); else setStatus(msg); }
+  } catch (e) {
+    $('sumstatus').textContent = job.cancel ? 'Stopped. Nothing was saved.' : 'The summary failed: ' + (e.message || e);
+    $('sumsheet').hidden = false;
+  } finally {
+    summing = null; nat.plugin.summaryEnd().catch(() => {});
+    $('sumgo').hidden = false; $('sumhide').hidden = true; $('sumbar').hidden = true; $('sumcancel').textContent = 'Close';
+  }
+};
+checkSummary();
+
 // ---------- MP3 export (Kokoro) ----------
 let exporting = null;
 if (kok || nat) $('expbtn').hidden = false;
@@ -891,7 +967,7 @@ $('exgo').onclick = async () => {
     // The same pipeline as locked listening: batched calls, even loudness, punctuation pauses.
     const seg = await renderSegment({
       SP, a, b, paraEnd, job, Mp3Encoder: globalThis.lamejs.Mp3Encoder,
-      gen: async texts => { const d = await kokoroGenerate(texts.join(' '), voice, speed); return { ...d, parts: splitParts(d.audio, d.sr, texts) }; },
+      gen: async (texts, i) => { const d = await kokoroGenerate(texts.join(' '), alt.has(i) ? partnerVoice(voice) : voice, speed); return { ...d, parts: splitParts(d.audio, d.sr, texts) }; },
       onProgress: (doneN, total) => {
         const mins = Math.ceil((Date.now() - t0) / doneN * (total - doneN) / 60000);
         $('exbar').firstElementChild.style.width = (100 * doneN / total) + '%';
@@ -955,9 +1031,9 @@ async function prepareLocked(mode, from, job, onProgress = () => {}) {
   await loadScript('lame.min.js');
   const seg = await renderSegment({
     SP, a, b, paraEnd, job, onProgress, Mp3Encoder: globalThis.lamejs.Mp3Encoder,
-    gen: async texts => {
+    gen: async (texts, i) => {
       const t = performance.now();
-      const d = await kokoroGenerate(texts.join(' '), voice, 1);
+      const d = await kokoroGenerate(texts.join(' '), alt.has(i) ? partnerVoice(voice) : voice, 1);
       const r = (performance.now() - t) / 1000 / Math.max(0.5, d.audio.length / d.sr);
       prefs.kRtf = prefs.kRtf ? prefs.kRtf * 0.8 + r * 0.2 : r;
       return { ...d, parts: splitParts(d.audio, d.sr, texts) };
@@ -1542,7 +1618,7 @@ function respeak() {
   if (!doc) return;
   SP = S.map(spk);
   if (kok && prefs.voice.startsWith('k:')) kok.setVoice(prefs.voice.slice(2));   // drops audio made from the old text
-  if (nat && !playing) nat.load(SP, { start: cur, title: doc.title, id: doc.id, paraEnds: [...paraEnd], open: readerOn });
+  if (nat && !playing) nat.load(SP, { start: cur, title: doc.title, id: doc.id, paraEnds: [...paraEnd], alt: [...alt], open: readerOn });
 }
 function openPron(word, k = pron.findIndex(p => p.from.toLowerCase() === String(word || '').toLowerCase())) {
   pronAt = k;
@@ -1753,6 +1829,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('skipsheet').hidden) { closeSkip(); return; }
   if (e.key === 'Escape' && !$('sleepsheet').hidden) { $('sleepsheet').hidden = true; return; }
   if (e.key === 'Escape' && !$('tocsheet').hidden) { $('tocsheet').hidden = true; return; }
+  if (e.key === 'Escape' && !$('sumsheet').hidden) { $('sumsheet').hidden = true; return; }
   if (e.key === 'Escape' && !$('expsheet').hidden && !exporting) { $('expsheet').hidden = true; return; }
   if (!$('sheet').hidden) { if (e.key === 'Escape') closeNote(false); else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) saveNote(); return; }
   if ($('reader').hidden || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;

@@ -27,6 +27,9 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         CAPPluginMethod(name: "state", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "exportAudio", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recognizeText", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "summaryStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "summarize", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "summaryEnd", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancelExport", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saveFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeReading", returnType: CAPPluginReturnPromise),
@@ -48,6 +51,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     // Queue
     private var sentences: [String] = []
     private var paraEnds = Set<Int>()
+    private var alt = Set<Int>()   // sentences the second voice speaks (summaries)
     private var wordsBefore: [Int] = [0]
     private var title = "Cheepify"
     private var readingId = ""
@@ -152,6 +156,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     @objc func load(_ call: CAPPluginCall) {
         let list = call.getArray("sentences", String.self) ?? []
         let ends = call.getArray("paraEnds", Int.self) ?? []
+        let second = Set(call.getArray("alt", Int.self) ?? [])
         let start = call.getInt("start") ?? 0
         let t = call.getString("title") ?? "Cheepify"
         let id = call.getString("id") ?? ""
@@ -164,6 +169,8 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             self.paraEnds = Set(ends)
             self.kplayer.sentences = list
             self.kplayer.paraEnds = Set(ends)
+            self.alt = second
+            self.kplayer.alt = second
             self.kplayer.readingId = id
             self.kplayer.invalidate()
             self.title = t
@@ -433,12 +440,16 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         kplayer.stop()
     }
 
+    /// Device voices have no partner, so the second speaker is the same voice, lower.
+    private static let altPitch: Float = 0.82
+
     private func speakCurrent(leadIn: Bool) {
         cancelSpeech()
         guard index < sentences.count else { return }
         let u = AVSpeechUtterance(string: sentences[index])
         u.rate = Self.avRate(rate)
         if let v = voice { u.voice = v }
+        if alt.contains(index) { u.pitchMultiplier = Self.altPitch }
         // A slightly longer pause where a paragraph ends.
         if leadIn { u.preUtteranceDelay = paraEnds.contains(index - 1) ? 0.35 : 0.04 }
         current = u
@@ -690,6 +701,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             guard start < end else { call.reject("Nothing to export."); return }
             let list = Array(self.sentences[start..<end])
             let ends = Set(self.paraEnds.filter { $0 >= start && $0 < end }.map { $0 - start })
+            let second = Set(self.alt.filter { $0 >= start && $0 < end }.map { $0 - start })
             let reading = self.readingId
             self.exportCancelled = false
             self.exportExpired = false
@@ -724,7 +736,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
                     if self.exportKeep === keep { self.exportKeep = nil }
                 }
                 do {
-                    let url = try await self.render(list, paraEnds: ends, voiceId: voiceId, rate: r, name: name, reading: reading, keep: keep)
+                    let url = try await self.render(list, paraEnds: ends, second: second, voiceId: voiceId, rate: r, name: name, reading: reading, keep: keep)
                     ok = true
                     call.resolve(["path": url.path, "name": url.lastPathComponent])
                     if UIApplication.shared.applicationState == .active { self.share(url) } else {
@@ -785,7 +797,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
     }
 
     @MainActor
-    private func render(_ list: [String], paraEnds ends: Set<Int>, voiceId: String, rate r: Float, name: String, reading: String, keep: ExportKeepAlive) async throws -> URL {
+    private func render(_ list: [String], paraEnds ends: Set<Int>, second: Set<Int>, voiceId: String, rate r: Float, name: String, reading: String, keep: ExportKeepAlive) async throws -> URL {
         let es = AVSpeechSynthesizer()
         exportSynth = es
         // Kokoro by default (same voice as playback); any device voice works too.
@@ -805,7 +817,8 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         for (i, text) in list.enumerated() {
             if exportCancelled { throw CancellationError() }
             let buffers: [AVAudioPCMBuffer]
-            if let sid = exportSid {
+            if let main = exportSid {
+                let sid = second.contains(i) ? KokoroVoices.partner(of: main) : main
                 let samples = await kokoroSamples(text, sid: sid, speed: max(0.7, min(2.0, r)), reading: reading)
                 guard let b = AVAudioPCMBuffer(pcmFormat: kFormat, frameCapacity: AVAudioFrameCount(max(1, samples.count))) else { continue }
                 b.frameLength = AVAudioFrameCount(samples.count)
@@ -815,6 +828,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
                 let u = AVSpeechUtterance(string: text)
                 u.rate = Self.avRate(r)
                 if let v = v { u.voice = v }
+                if second.contains(i) { u.pitchMultiplier = Self.altPitch }
                 buffers = try await renderUtterance(u, with: es)
             }
             for b in buffers {
@@ -903,14 +917,14 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
             let list = Array(self.sentences[start..<end])
             let isKokoro = voiceId.hasPrefix("kokoro:") || (voiceId.isEmpty && self.kokoroSid != nil)
             let sid = voiceId.hasPrefix("kokoro:") ? (KokoroVoices.sid(for: String(voiceId.dropFirst(7))) ?? 3) : (self.kokoroSid ?? 3)
-            let speed = max(0.7, min(2.0, r)), reading = self.readingId
+            let speed = max(0.7, min(2.0, r)), reading = self.readingId, alt = self.alt
             let rtf = self.kokoro.rtf > 0 ? self.kokoro.rtf : 1.2
             AudioCache.shared.io.async {
                 var words = 0, uncachedWords = 0, cached = 0
-                for t in list {
+                for (k, t) in list.enumerated() {
                     let w = t.split(separator: " ").count
                     words += w
-                    let hit = isKokoro && KokoroPlayer.isCached(t, reading: reading, sid: sid, speed: speed)
+                    let hit = isKokoro && KokoroPlayer.isCached(t, reading: reading, sid: alt.contains(start + k) ? KokoroVoices.partner(of: sid) : sid, speed: speed)
                     if hit { cached += 1 } else { uncachedWords += w }
                 }
                 // About 165 words a minute at 1x, plus the pauses between sentences.

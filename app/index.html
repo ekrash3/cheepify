@@ -138,6 +138,7 @@
       <button class="chap" id="curchap" hidden></button>
     </div>
     <h1 id="doctitle"></h1>
+    <div class="sumrow"><button class="ghost" id="sumbtn" hidden>Summary</button></div>
     <article id="art"></article>
     <section id="notes">
       <h2 id="ntitle">Notes</h2>
@@ -237,6 +238,16 @@
   </div>
 </div>
 
+<div class="sheet" id="sumsheet" hidden>
+  <div class="sin" role="dialog" aria-modal="true" aria-labelledby="sumh">
+    <h3 id="sumh">Summary</h3>
+    <p class="note">Two voices talk through the main points of this reading. It's written on this iPhone by Apple's model, so nothing is sent anywhere, and it's saved as its own reading. It can get things wrong: check anything important.</p>
+    <div class="row" id="sumlens" role="group" aria-label="Length"></div>
+    <div class="bar big" id="sumbar" hidden><i></i></div>
+    <p class="note" id="sumstatus" role="status"></p>
+    <div class="row"><button class="pill" id="sumgo">Make summary</button><button class="ghost" id="sumhide" hidden>Hide</button><button class="ghost" id="sumcancel">Close</button></div>
+  </div>
+</div>
 <div class="sheet" id="expsheet" hidden>
   <div class="sin" role="dialog" aria-modal="true" aria-labelledby="exh">
     <h3 id="exh">Export MP3</h3>

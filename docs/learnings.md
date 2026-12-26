@@ -109,6 +109,13 @@ Newest context first within each section. Dates are when the thing was learned o
 - **The dictionary is a Bloom filter of web2** (public domain, base forms only, about 1 percent false positives that grow with each ending tried). A real-word test alone is not enough: fixes must also be used often in the same document, names never gain or lose letters, and joins of two space-separated pieces need both to be nonsense or the joined word to appear elsewhere. Real-word errors ("far" for "for", "bath" for "both") are left alone.
 - **Precache new modules.** `sw.js` lists every file; a new module missing from the list breaks offline use.
 
+## Summaries
+
+- **Apple's on-device model holds about 4,000 tokens, answer included.** Pieces of 1,300 words leave room for the answer; books need a round of notes first.
+- **Permissive guardrails skip the thrown errors, not the refusals.** The model can still answer "Sorry, I can't help with that" as ordinary text, so `summary.js` looks for it.
+- **iOS 26 and 27 use different error types** for the same problems, so errors are told apart by the case's name.
+- **Reading text goes in the prompt, never the instructions:** the model puts instructions first, and a reading can contain anything.
+
 ## Process notes
 
 - **The maintainer works across this chat (planning) and Claude Code on his Mac (building).** Plans go in `docs/*.md` and issues; Claude Code builds from them and reports a phone test list.
