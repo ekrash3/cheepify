@@ -26,12 +26,12 @@ enum KokoroVoices {
 
     /// Cheepify's own blends and Heart first, then the rest by accent and name.
     static let ordered: [Voice] = all.sorted { a, b in
-        let first = ["am_miles", "af_hazel", "af_heart"], i = first.firstIndex(of: a.key) ?? 9, j = first.firstIndex(of: b.key) ?? 9
+        let first = ["af_hazel", "am_miles", "af_heart"], i = first.firstIndex(of: a.key) ?? 9, j = first.firstIndex(of: b.key) ?? 9
         if i != j { return i < j }
         return a.lang == b.lang ? a.name < b.name : a.lang > b.lang
     }
 
-    static let defaultKey = "am_miles"
+    static let defaultKey = "af_hazel"
     /// The second voice of a two-voice reading: Miles, or Hazel when the first is a man's voice.
     static func partner(of sid: Int) -> Int {
         let key = all.first { $0.sid == sid }?.key ?? ""

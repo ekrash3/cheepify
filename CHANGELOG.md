@@ -8,7 +8,7 @@
 **A much better voice**
 - The full-quality Kokoro model replaces the compressed one, which was muffled and hissy. The app is about 50 MB bigger.
 - Mixed for hours of listening on phones, laptops, headphones and cars: each voice's tone corrected, a smoother top, more warmth, a small quiet room and an even level.
-- Two new voices, Miles and Hazel, and a slightly less hurried read. Miles is now the default.
+- Two new voices, Miles and Hazel, and a slightly less hurried read. Hazel is now the default.
 - The web app has the same mix and the same two voices.
 - Long sentences are split less often, so they flow better.
 

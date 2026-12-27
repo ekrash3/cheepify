@@ -45,10 +45,10 @@ export function createDeviceEngine(hooks) {
 }
 
 // ---------- Kokoro ----------
-export const KOKORO_DEFAULT_VOICE = 'am_miles';
+export const KOKORO_DEFAULT_VOICE = 'af_hazel';
 // Miles and Hazel are Cheepify's own blends (kokoro-worker.js).
 export const KOKORO_VOICES = [
-  ['am_miles', 'Miles', 'US'], ['af_hazel', 'Hazel', 'US'], ['af_heart', 'Heart', 'US'], ['af_bella', 'Bella', 'US'], ['af_nicole', 'Nicole', 'US'], ['af_sarah', 'Sarah', 'US'],
+  ['af_hazel', 'Hazel', 'US'], ['am_miles', 'Miles', 'US'], ['af_heart', 'Heart', 'US'], ['af_bella', 'Bella', 'US'], ['af_nicole', 'Nicole', 'US'], ['af_sarah', 'Sarah', 'US'],
   ['am_michael', 'Michael', 'US'], ['am_fenrir', 'Fenrir', 'US'], ['am_puck', 'Puck', 'US'], ['am_eric', 'Eric', 'US'],
   ['bf_emma', 'Emma', 'UK'], ['bf_isabella', 'Isabella', 'UK'], ['bm_george', 'George', 'UK'], ['bm_fable', 'Fable', 'UK'],
 ];

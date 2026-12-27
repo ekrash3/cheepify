@@ -1084,7 +1084,7 @@ function openLockSheet() {
   const fits = plans.filter(p => p.est.prepSec <= 300);
   const def = fits.find(p => p.m === 'chapter') || fits.filter(p => p.m !== 'chapter').pop() || plans[1];
   $('lkopts').innerHTML = '<legend class="sr-only">How much to prepare</legend>' + plans.map(p => `<label><input type="radio" name="lkm" value="${p.m}"${p === def ? ' checked' : ''}> <span>${p.label}</span><span class="est">${fmtDur(p.est.audioSec)} of audio · prepares in about ${fmtDur(p.est.prepSec)}</span></label>`).join('');
-  $('lkvoice').textContent = (prefs.voice.startsWith('k:') ? `Read in ${KOKORO_VOICES.find(v => v[0] === lkVoice())?.[1] || 'Miles'}, the natural voice.` : 'Locked listening uses the natural voice (Heart), so it reads in Heart instead of your device voice.')
+  $('lkvoice').textContent = (prefs.voice.startsWith('k:') ? `Read in ${KOKORO_VOICES.find(v => v[0] === lkVoice())?.[1] || 'Hazel'}, the natural voice.` : 'Locked listening uses the natural voice (Hazel), so it reads in Heart instead of your device voice.')
     + (slow ? ` This browser makes it about ${Math.round(rtf)} times slower than speech, so preparing takes much longer than listening. The Cheepify iPhone app plays it live.` : '')
     + ' Keep Cheepify open with the screen on while it prepares; prepared audio is kept, so playing it again is instant.';
   $('lkstatus').textContent = ''; $('lkbar').hidden = true; $('lkgo').hidden = false; $('lkgo').textContent = 'Prepare'; $('lkcancel').textContent = 'Close';
@@ -1323,8 +1323,8 @@ function buildVoices() {
   $('vcount').textContent = `Found ${all.length} voice${all.length === 1 ? '' : 's'} on this device` + (kv.length ? `, plus ${kv.length} Kokoro voices.` : '.');
   const vals = [...$('voice').options].map(o => o.value);
   const fallback = best[0] ? 'd:' + vkey(sortV(best)[0]) : (vals.find(v => !v.startsWith('d:kokoro:')) || vals[0] || '');
-  // Miles replaced Heart as the default: anyone still on that default moves over, once.
-  if ((nat ? kv.length : kok) && !prefs.miles) { prefs.miles = true; if (/^(k|d:kokoro):af_heart$/.test(prefs.voice)) prefs.voice = nat ? KOKORO_DEFAULT : 'k:' + KOKORO_DEFAULT_VOICE; savePrefs(); }
+  // Hazel replaced Heart as the default: anyone still on Heart moves over, once.
+  if ((nat ? kv.length : kok) && !prefs.hazel) { prefs.hazel = true; if (/^(k|d:kokoro):af_heart$/.test(prefs.voice)) prefs.voice = nat ? KOKORO_DEFAULT : 'k:' + KOKORO_DEFAULT_VOICE; savePrefs(); }
   // In the iPhone app Kokoro is the default voice, once, even if a device voice was saved before.
   if (nat && kv.length && !prefs.nativeKokoro) { prefs.nativeKokoro = true; prefs.voice = KOKORO_DEFAULT; savePrefs(); }
   // On computers Kokoro is the default voice too, once; a device voice chosen later sticks.

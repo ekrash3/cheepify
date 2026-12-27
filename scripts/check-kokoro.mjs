@@ -38,11 +38,11 @@ for (const [label, E] of Object.entries(ENGINES)) {
   await page.waitForFunction(() => globalThis.crossOriginIsolated, null, { timeout: 15000 }).catch(() => console.log('     (not cross-origin isolated)'));
 
   const PHONE = label === 'webkit';   // WebKit at iPhone size: a phone browser
-  await check(PHONE ? 'phones default to a device voice; Heart is listed as preparing ahead' : 'Miles is the default voice on computers', async () => {
+  await check(PHONE ? 'phones default to a device voice; Heart is listed as preparing ahead' : 'Hazel is the default voice on computers', async () => {
     if (PHONE) {
       await page.waitForFunction(() => document.getElementById('voice').value.startsWith('d:') || document.getElementById('voice').value === '');
       assert.ok(await page.$eval('#voice', s => [...s.querySelectorAll('optgroup')].some(g => g.label === 'Natural voice (prepares ahead)')));
-    } else await page.waitForFunction(() => document.getElementById('voice').value === 'k:am_miles');
+    } else await page.waitForFunction(() => document.getElementById('voice').value === 'k:af_hazel');
   });
 
   await check(PHONE ? 'Heart on a phone: play reads with a device voice at once; Locked listening downloads Heart and plays it' : 'first play: the model downloads (with progress), then Heart plays', async () => {
@@ -51,7 +51,7 @@ for (const [label, E] of Object.entries(ENGINES)) {
     await page.$eval('#go', e => e.click());
     await page.waitForSelector('#reader:not([hidden])');
     if (PHONE) {
-      await page.selectOption('#voice', 'k:am_miles');
+      await page.selectOption('#voice', 'k:af_hazel');
       await page.$eval('#pp', e => e.click());
       await page.waitForFunction(() => /too slow to play live in this browser/.test(document.getElementById('pnote').textContent), null, { timeout: 3000 });
       assert.ok(await page.$eval('#locksheet', e => e.hidden), 'play opened the prepare sheet');
