@@ -8,7 +8,7 @@ import { createLibrary, notesMarkdown } from './library.js';
 import { groupNotes, notebookMarkdown, readingMarkdown, notePct } from './notebook.js';
 import { planRange, estimate, sentenceAt, timeOf, renderSegment, splitParts, segKey, cacheGet, cachePut } from './locked.js';
 import { webFs, nativeFs, webFolderSupported } from './library-fs.js';
-import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, kokoroStats, resetKokoro, KOKORO_VOICES, partnerVoice, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
+import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, kokoroStats, resetKokoro, KOKORO_VOICES, KOKORO_DEFAULT_VOICE, mixVoice, partnerVoice, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -956,7 +956,7 @@ $('expbtn').onclick = () => {
     $('exstatus').textContent = '';
     estimateExport();
   } else {
-    $('exvoice').value = prefs.voice.startsWith('k:') ? prefs.voice.slice(2) : 'af_heart';
+    $('exvoice').value = prefs.voice.startsWith('k:') ? prefs.voice.slice(2) : KOKORO_DEFAULT_VOICE;
     $('exstatus').textContent = kState === 'ready' ? '' : 'The first export downloads the natural voice model (about 90 MB) once.';
   }
   $('exbar').hidden = true; $('exgo').hidden = false; $('excancel').textContent = 'Close';
@@ -1035,6 +1035,7 @@ $('exgo').onclick = async () => {
     // The same pipeline as locked listening: batched calls, even loudness, punctuation pauses.
     const seg = await renderSegment({
       SP, a, b, paraEnd, job, Mp3Encoder: globalThis.lamejs.Mp3Encoder,
+      mixer: mixVoice, voiceAt: i => alt.has(i) ? partnerVoice(voice) : voice,
       gen: async (texts, i) => { const d = await kokoroGenerate(texts.join(' '), alt.has(i) ? partnerVoice(voice) : voice, speed); return { ...d, parts: splitParts(d.audio, d.sr, texts) }; },
       onProgress: (doneN, total) => {
         const mins = Math.ceil((Date.now() - t0) / doneN * (total - doneN) / 60000);
@@ -1063,7 +1064,7 @@ const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform 
 const measuredRtf = () => prefs.kRtf || (prefs.kBench && prefs.kBench.rtf) || (MOBILE ? 4 : 0.8);
 if (kok && !NATIVE) $('lockbtn').hidden = false;
 lkAudio.preservesPitch = true; lkAudio.webkitPreservesPitch = true;
-const lkVoice = () => prefs.voice.startsWith('k:') ? prefs.voice.slice(2) : 'af_heart';
+const lkVoice = () => prefs.voice.startsWith('k:') ? prefs.voice.slice(2) : KOKORO_DEFAULT_VOICE;
 const sentWords = () => S.map(s => s.split(/\s+/).filter(Boolean).length);
 const fmtDur = s => s < 60 ? 'under a minute' : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min`;
 function lkPlan(mode, from = cur) {
@@ -1083,7 +1084,7 @@ function openLockSheet() {
   const fits = plans.filter(p => p.est.prepSec <= 300);
   const def = fits.find(p => p.m === 'chapter') || fits.filter(p => p.m !== 'chapter').pop() || plans[1];
   $('lkopts').innerHTML = '<legend class="sr-only">How much to prepare</legend>' + plans.map(p => `<label><input type="radio" name="lkm" value="${p.m}"${p === def ? ' checked' : ''}> <span>${p.label}</span><span class="est">${fmtDur(p.est.audioSec)} of audio · prepares in about ${fmtDur(p.est.prepSec)}</span></label>`).join('');
-  $('lkvoice').textContent = (prefs.voice.startsWith('k:') ? `Read in ${KOKORO_VOICES.find(v => v[0] === lkVoice())?.[1] || 'Heart'}, the natural voice.` : 'Locked listening uses the natural voice (Heart), so it reads in Heart instead of your device voice.')
+  $('lkvoice').textContent = (prefs.voice.startsWith('k:') ? `Read in ${KOKORO_VOICES.find(v => v[0] === lkVoice())?.[1] || 'Miles'}, the natural voice.` : 'Locked listening uses the natural voice (Heart), so it reads in Heart instead of your device voice.')
     + (slow ? ` This browser makes it about ${Math.round(rtf)} times slower than speech, so preparing takes much longer than listening. The Cheepify iPhone app plays it live.` : '')
     + ' Keep Cheepify open with the screen on while it prepares; prepared audio is kept, so playing it again is instant.';
   $('lkstatus').textContent = ''; $('lkbar').hidden = true; $('lkgo').hidden = false; $('lkgo').textContent = 'Prepare'; $('lkcancel').textContent = 'Close';
@@ -1099,6 +1100,7 @@ async function prepareLocked(mode, from, job, onProgress = () => {}) {
   await loadScript('lame.min.js');
   const seg = await renderSegment({
     SP, a, b, paraEnd, job, onProgress, Mp3Encoder: globalThis.lamejs.Mp3Encoder,
+      mixer: mixVoice, voiceAt: i => alt.has(i) ? partnerVoice(voice) : voice,
     gen: async (texts, i) => {
       const t = performance.now();
       const d = await kokoroGenerate(texts.join(' '), alt.has(i) ? partnerVoice(voice) : voice, 1);
@@ -1289,7 +1291,7 @@ let allVoices = [], bestDevice = null;
 const voiceName = v => v.name.replace(/\s*\(.*?\)\s*/g, ' ').trim();
 const vscore = v => (v.quality === 'premium' ? 5 : v.quality === 'enhanced' ? 4 : 0) + (/premium/i.test(v.name) ? 5 : 0) + (/enhanced|natural|neural|online/i.test(v.name) ? 4 : 0) + (/google|microsoft/i.test(v.name) ? 1 : 0) + (v.localService === false ? 1 : 0);
 let natVoices = null, natKokoro = null;
-const KOKORO_DEFAULT = 'd:kokoro:af_heart';
+const KOKORO_DEFAULT = 'd:kokoro:' + KOKORO_DEFAULT_VOICE;
 function buildVoices() {
   if (nat && !natVoices) { $('voice').innerHTML = '<option value="">Loading voices…</option>'; return; }
   const every = nat ? (natVoices || []) : synth ? synth.getVoices() : [];
@@ -1321,16 +1323,18 @@ function buildVoices() {
   $('vcount').textContent = `Found ${all.length} voice${all.length === 1 ? '' : 's'} on this device` + (kv.length ? `, plus ${kv.length} Kokoro voices.` : '.');
   const vals = [...$('voice').options].map(o => o.value);
   const fallback = best[0] ? 'd:' + vkey(sortV(best)[0]) : (vals.find(v => !v.startsWith('d:kokoro:')) || vals[0] || '');
-  // In the iPhone app Kokoro (Heart) is the default voice, once, even if a device voice was saved before.
+  // Miles replaced Heart as the default: anyone still on that default moves over, once.
+  if ((nat ? kv.length : kok) && !prefs.miles) { prefs.miles = true; if (/^(k|d:kokoro):af_heart$/.test(prefs.voice)) prefs.voice = nat ? KOKORO_DEFAULT : 'k:' + KOKORO_DEFAULT_VOICE; savePrefs(); }
+  // In the iPhone app Kokoro is the default voice, once, even if a device voice was saved before.
   if (nat && kv.length && !prefs.nativeKokoro) { prefs.nativeKokoro = true; prefs.voice = KOKORO_DEFAULT; savePrefs(); }
-  // On computers Kokoro (Heart) is the default voice too, once; a device voice chosen later sticks.
-  if (kok && !MOBILE && !prefs.webKokoro) { prefs.webKokoro = true; if (!prefs.voice.startsWith('d:')) prefs.voice = 'k:af_heart'; savePrefs(); }
+  // On computers Kokoro is the default voice too, once; a device voice chosen later sticks.
+  if (kok && !MOBILE && !prefs.webKokoro) { prefs.webKokoro = true; if (!prefs.voice.startsWith('d:')) prefs.voice = 'k:' + KOKORO_DEFAULT_VOICE; savePrefs(); }
   // Phone and tablet browsers start on the best device voice (once), so the first play speaks.
   if (MOBILE && !prefs.mobileDevice) { prefs.mobileDevice = true; if (!prefs.voice.startsWith('d:')) prefs.voice = 'd:'; savePrefs(); }
   const wantDevice = prefs.voice.startsWith('d:') && !prefs.voice.startsWith('d:kokoro:');
   // No device voice listed (yet)? '' is the browser's default voice.
   const devFallback = best[0] ? 'd:' + vkey(sortV(best)[0]) : (vals.find(v => v.startsWith('d:') && !v.startsWith('d:kokoro:')) || '');
-  if (!vals.includes(prefs.voice) && !(wantDevice && !devFallback)) prefs.voice = wantDevice ? devFallback : kok && !MOBILE ? 'k:af_heart' : vals.includes(KOKORO_DEFAULT) ? KOKORO_DEFAULT : MOBILE ? devFallback || fallback : fallback;
+  if (!vals.includes(prefs.voice) && !(wantDevice && !devFallback)) prefs.voice = wantDevice ? devFallback : kok && !MOBILE ? 'k:' + KOKORO_DEFAULT_VOICE : vals.includes(KOKORO_DEFAULT) ? KOKORO_DEFAULT : MOBILE ? devFallback || fallback : fallback;
   $('voice').value = prefs.voice;
   bestDevice = all.find(v => 'd:' + vkey(v) === devFallback) || null;
   // A natural voice chosen but not playing live: the best device voice reads live meanwhile.

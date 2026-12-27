@@ -25,7 +25,7 @@ export async function phone({ height = 844, scheme = 'light' } = {}) {
     const enc = s => btoa(unescape(encodeURIComponent(s)));
     const speech = {
       addListener: async () => ({ remove() {} }),
-      voices: async () => ({ voices: [{ id: 'kokoro:af_heart', name: 'Heart', lang: 'en-US', quality: 3, backend: 'kokoro' }], kokoro: { status: 'ready' } }),
+      voices: async () => ({ voices: [{ id: 'kokoro:am_miles', name: 'Miles', lang: 'en-US', quality: 3, backend: 'kokoro' }, { id: 'kokoro:af_heart', name: 'Heart', lang: 'en-US', quality: 3, backend: 'kokoro' }], kokoro: { status: 'ready' } }),
       load: async o => { T.loads.push(o); }, state: async () => ({}), takeInbox: async () => ({ items: [] }),
       libInfo: async () => (localStorage.getItem('__lib') ? { name: localStorage.getItem('__lib') } : {}),
       libChoose: async () => { T.link('Cheepify'); return { name: 'Cheepify' }; }, libForget: async () => { localStorage.removeItem('__lib'); },

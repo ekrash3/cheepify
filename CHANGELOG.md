@@ -5,10 +5,11 @@
 **Summaries**
 - iPhone with Apple Intelligence (iOS 26 and later): **Summary** under a reading's title makes a 5, 10 or 20 minute version, talked through by two voices. Apple's model writes it on the phone, so it's free and nothing is uploaded. It's saved as its own reading, so Contents, the sleep timer, locked playback and audio export all work.
 
-**A much better voice on iPhone**
+**A much better voice**
 - The full-quality Kokoro model replaces the compressed one, which was muffled and hissy. The app is about 50 MB bigger.
 - Mixed for hours of listening on phones, laptops, headphones and cars: each voice's tone corrected, a smoother top, more warmth, a small quiet room and an even level.
-- Two new voices, Miles and Hazel, and a slightly less hurried read.
+- Two new voices, Miles and Hazel, and a slightly less hurried read. Miles is now the default.
+- The web app has the same mix and the same two voices.
 - Long sentences are split less often, so they flow better.
 
 **From your computer to your phone**

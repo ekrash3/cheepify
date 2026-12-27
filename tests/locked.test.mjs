@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planRange, estimate, sentenceAt, timeOf, pauseAfter, polish, batches, splitParts } from '../app/js/locked.js';
+import { planRange, estimate, sentenceAt, timeOf, pauseAfter, batches, splitParts } from '../app/js/locked.js';
 
 const words = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10]; // 100 words
 
@@ -27,15 +27,6 @@ test('pauses follow punctuation; paragraphs pause longest', () => {
   assert.ok(pauseAfter('A list:', false) > pauseAfter('A sentence.', false));
   assert.ok(pauseAfter('A sentence.', false) > pauseAfter('and then,', false));
   assert.ok(pauseAfter('End.', true) > pauseAfter('A list:', false));
-});
-
-test('polish: quiet and loud sentences come out at the same loudness, no clipping, faded ends', () => {
-  const tone = (amp, n = 24000) => Float32Array.from({ length: n }, (_, k) => amp * Math.sin(k / 5));
-  const rms = y => Math.sqrt(y.reduce((s, v) => s + v * v, 0) / y.length);
-  const q = polish(tone(0.05), 24000), l = polish(tone(0.4), 24000);
-  assert.ok(Math.abs(20 * Math.log10(rms(q) / rms(l))) < 1, 'loudness differs');
-  assert.ok(Math.max(...l.map(Math.abs)) <= 1);
-  assert.equal(q[0], 0);
 });
 
 test('batches: short sentences together, long ones alone, never across a paragraph', () => {

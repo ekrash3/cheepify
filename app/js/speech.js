@@ -3,7 +3,8 @@
 //   kokoro: an open neural voice that runs on this device (opt-in download)
 // Each engine reads S[i], S[i+1], ... and reports progress through hooks.
 
-import { batches, splitParts, polish, pauseAfter } from './locked.js';
+import { batches, splitParts, pauseAfter } from './locked.js';
+import { mix, endsSentence } from './voice-mix.js';
 
 export const synth = typeof speechSynthesis !== 'undefined' ? speechSynthesis : null;
 
@@ -44,14 +45,29 @@ export function createDeviceEngine(hooks) {
 }
 
 // ---------- Kokoro ----------
+export const KOKORO_DEFAULT_VOICE = 'am_miles';
+// Miles and Hazel are Cheepify's own blends (kokoro-worker.js).
 export const KOKORO_VOICES = [
-  ['af_heart', 'Heart', 'US'], ['af_bella', 'Bella', 'US'], ['af_nicole', 'Nicole', 'US'], ['af_sarah', 'Sarah', 'US'],
+  ['am_miles', 'Miles', 'US'], ['af_hazel', 'Hazel', 'US'], ['af_heart', 'Heart', 'US'], ['af_bella', 'Bella', 'US'], ['af_nicole', 'Nicole', 'US'], ['af_sarah', 'Sarah', 'US'],
   ['am_michael', 'Michael', 'US'], ['am_fenrir', 'Fenrir', 'US'], ['am_puck', 'Puck', 'US'], ['am_eric', 'Eric', 'US'],
   ['bf_emma', 'Emma', 'UK'], ['bf_isabella', 'Isabella', 'UK'], ['bm_george', 'George', 'UK'], ['bm_fable', 'Fable', 'UK'],
 ];
 
 // The second voice of a two-voice reading (a summary): one that contrasts with the first.
-export const partnerVoice = v => /^.m_/.test(v) ? 'af_heart' : 'am_michael';
+export const partnerVoice = v => /^.m_/.test(v) ? 'af_hazel' : 'am_miles';
+
+// The mix, off the main thread where workers are available.
+let mixer = null, mixSeq = 0;
+const mixing = new Map();
+export function mixVoice(audio, sr, opts) {
+  if (!mixer && typeof Worker !== 'undefined') {
+    mixer = new Worker(new URL('./mix-worker.js', import.meta.url), { type: 'module' });
+    mixer.onmessage = ({ data }) => { const p = mixing.get(data.id); mixing.delete(data.id); p && p.ok(data.audio); };
+    mixer.onerror = () => { mixer = null; for (const p of mixing.values()) p.ok(mix(p.audio, p.sr, p.opts)); mixing.clear(); };
+  }
+  if (!mixer) return Promise.resolve(mix(audio, sr, opts));
+  return new Promise(ok => { const id = ++mixSeq; mixing.set(id, { ok, audio, sr, opts }); mixer.postMessage({ id, audio, sr, opts }); });
+}
 
 let worker = null, ready = null, seq = 0, loadOpts = {};
 const pending = new Map();
@@ -152,7 +168,7 @@ export function headOf(t) {
 }
 
 export function createKokoroEngine(hooks) {
-  let ctx = null, src = null, tok = 0, voice = 'af_heart', rate = 1, cache = new Map(), S = [];
+  let ctx = null, src = null, tok = 0, voice = KOKORO_DEFAULT_VOICE, rate = 1, cache = new Map(), S = [];
   const key = i => `${i}|${voice}|${rate}`;
   const voiceAt = i => this_.alt && this_.alt.has(i) ? partnerVoice(voice) : voice;
   const toBuffer = (y, d, gapSec) => {
@@ -170,8 +186,8 @@ export function createKokoroEngine(hooks) {
     const paraEnd = this_.paraEnd || new Set();
     const head = first ? headOf(S[i]) : null;
     if (head) {
-      const a = generate(head[0], voiceAt(i), rate).then(d => toBuffer(polish(d.audio, d.sr), d, 0.04));
-      const b = a.then(() => generate(head[1], voiceAt(i), rate)).then(d => toBuffer(polish(d.audio, d.sr), d, pauseAfter(S[i], paraEnd.has(i)) / rate));
+      const a = generate(head[0], voiceAt(i), rate).then(async d => toBuffer(await mixVoice(d.audio, d.sr, { voice: voiceAt(i), trimmed: true }), d, 0.04));
+      const b = a.then(() => generate(head[1], voiceAt(i), rate)).then(async d => toBuffer(await mixVoice(d.audio, d.sr, { voice: voiceAt(i), tail: endsSentence(S[i]), trimmed: true }), d, pauseAfter(S[i], paraEnd.has(i)) / rate));
       cache.set(key(i), [a, b]);
       return cache.get(key(i));
     }
@@ -179,11 +195,11 @@ export function createKokoroEngine(hooks) {
     const p = generate(ids.map(j => S[j]).join(' '), voiceAt(i), rate).then(d => {
       const parts = splitParts(d.audio, d.sr, ids.map(j => S[j]));
       let off = 0;
-      return ids.map((j, k) => {
-        const y = polish(d.audio.subarray(off, off + parts[k]), d.sr);
+      return Promise.all(ids.map(async (j, k) => {
+        const cut = d.audio.slice(off, off + parts[k]);
         off += parts[k];
-        return toBuffer(y, d, pauseAfter(S[j], paraEnd.has(j)) / rate);
-      });
+        return toBuffer(await mixVoice(cut, d.sr, { voice: voiceAt(j), tail: endsSentence(S[j]), trimmed: true }), d, pauseAfter(S[j], paraEnd.has(j)) / rate);
+      }));
     });
     ids.forEach((j, k) => { if (!cache.has(key(j))) cache.set(key(j), [p.then(b => b[k])]); });
     return cache.get(key(i));

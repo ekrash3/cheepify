@@ -6,6 +6,21 @@
 const MODEL = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 let tts = null;
 
+// Cheepify's own voices are blends of two of Kokoro's. kokoro-js only accepts names it knows, so
+// each borrows the name of a voice the app doesn't offer, and its style file is made here.
+const BLENDS = { am_miles: { as: 'am_santa', of: ['am_michael', 'am_fenrir'] }, af_hazel: { as: 'af_river', of: ['af_heart', 'af_bella'] } };
+const realFetch = self.fetch.bind(self);
+self.fetch = async (url, opts) => {
+  const u = String(url && url.url || url), b = Object.values(BLENDS).find(x => u.includes(`/voices/${x.as}.bin`));
+  if (!b) return realFetch(url, opts);
+  const [p, q] = await Promise.all(b.of.map(async v => {
+    const r = await realFetch(u.replace(b.as, v), opts);
+    if (!r.ok) throw new Error(`voice ${v}: ${r.status}`);
+    return new Float32Array(await r.arrayBuffer());
+  }));
+  return new Response(p.map((x, i) => 0.6 * x + 0.4 * q[i]).buffer, { headers: { 'content-type': 'application/octet-stream' } });
+};
+
 self.onmessage = async ({ data }) => {
   if (data.type === 'load') {
     try {
@@ -25,7 +40,7 @@ self.onmessage = async ({ data }) => {
     }
   } else if (data.type === 'gen') {
     try {
-      const out = await tts.generate(data.text, { voice: data.voice, speed: data.speed });
+      const out = await tts.generate(data.text, { voice: (BLENDS[data.voice] || { as: data.voice }).as, speed: data.speed });
       const audio = out.audio instanceof Float32Array ? out.audio : new Float32Array(out.audio);
       self.postMessage({ type: 'audio', id: data.id, audio, sr: out.sampling_rate }, [audio.buffer]);
     } catch (e) {

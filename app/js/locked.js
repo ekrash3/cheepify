@@ -5,6 +5,8 @@
 // Audio is rendered at 1x; speed changes use the element's playbackRate with pitch preserved,
 // so prepared audio never needs re-rendering (#3).
 
+import { mix, endsSentence } from './voice-mix.js';
+
 // ---------- pieces that don't touch the DOM (unit-tested) ----------
 
 // The sentence range to prepare: from `cur` to the end of the chapter, or for `minutes` of audio
@@ -51,28 +53,6 @@ export function pauseAfter(text, paraEnd) {
   return 0.1;
 }
 
-// Loudness (#8): bring a sentence to a common loudness (RMS of its voiced part, -16 dBFS: Kokoro's
-// raw voiced level is about -22) instead of a fixed boost, then a soft limiter for peaks. Short
-// fades remove clicks at the joins. The iPhone app does the same (Loudness in CheepifyKokoro.swift).
-export function polish(x, sr, { targetDb = -16, maxGainDb = 12, fadeMs = 6 } = {}) {
-  const y = new Float32Array(x);
-  let s = 0, c = 0;
-  for (let k = 0; k < y.length; k++) { const a = Math.abs(y[k]); if (a > 0.01) { s += y[k] * y[k]; c++; } }
-  if (c) {
-    const rms = Math.sqrt(s / c), target = Math.pow(10, targetDb / 20);
-    const g = Math.min(Math.pow(10, maxGainDb / 20), target / rms);
-    for (let k = 0; k < y.length; k++) y[k] *= g;
-  }
-  const knee = 0.8;
-  for (let k = 0; k < y.length; k++) {
-    const a = Math.abs(y[k]);
-    if (a > knee) y[k] = Math.sign(y[k]) * (knee + (1 - knee) * Math.tanh((a - knee) / (1 - knee)));
-  }
-  const f = Math.min(y.length >> 1, Math.round(sr * fadeMs / 1000));
-  for (let k = 0; k < f; k++) { const g = k / f; y[k] *= g; y[y.length - 1 - k] *= g; }
-  return y;
-}
-
 // Where each text's audio ends when several were spoken in one call: start from the share of
 // characters, then move each cut to the quietest 20 ms within 350 ms (the pause between them).
 export function splitParts(audio, sr, texts) {
@@ -98,7 +78,7 @@ export function splitParts(audio, sr, texts) {
 // Renders sentences [a, b) to one MP3. `gen(texts)` returns { audio, sr, parts } for one Kokoro
 // call (parts: how the audio splits between the texts). Calls `onProgress(done, total)`; throws
 // 'cancelled' when job.cancel is set.
-export async function renderSegment({ SP, a, b, paraEnd, gen, Mp3Encoder, job = {}, onProgress = () => {} }) {
+export async function renderSegment({ SP, a, b, paraEnd, gen, Mp3Encoder, mixer = mix, voiceAt = () => undefined, job = {}, onProgress = () => {} }) {
   let enc = null, sr = 24000, t = 0;
   const out = [], map = [];
   const push = pcm => { for (let k = 0; k < pcm.length; k += 1152) { const m = enc.encodeBuffer(pcm.subarray(k, k + 1152)); if (m.length) out.push(new Uint8Array(m)); } };
@@ -109,9 +89,9 @@ export async function renderSegment({ SP, a, b, paraEnd, gen, Mp3Encoder, job = 
     if (!enc) enc = new Mp3Encoder(1, sr, 64);
     const parts = d.parts || [d.audio.length];
     let off = 0;
-    batch.forEach((i, k) => {
+    for (const [k, i] of batch.entries()) {
       const len = k === batch.length - 1 ? d.audio.length - off : parts[k];
-      const voice = polish(d.audio.subarray(off, off + len), sr);
+      const voice = await mixer(d.audio.slice(off, off + len), sr, { voice: voiceAt(i), tail: endsSentence(SP[i]), trimmed: true });
       off += len;
       const gap = Math.round(sr * pauseAfter(SP[i], paraEnd.has(i)));
       const pcm = new Int16Array(voice.length + gap);
@@ -119,7 +99,7 @@ export async function renderSegment({ SP, a, b, paraEnd, gen, Mp3Encoder, job = 
       map.push({ i, t });
       t += pcm.length / sr;
       push(pcm);
-    });
+    }
     onProgress(batch[batch.length - 1] - a + 1, b - a);
   }
   if (enc) { const m = enc.flush(); if (m.length) out.push(new Uint8Array(m)); }
@@ -155,7 +135,7 @@ function db() {
 const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 // The key covers what changes the audio: the reading, voice, text (hashed) and the format.
 export async function segKey(readingId, voice, texts) {
-  const data = new TextEncoder().encode(`v1|${voice}|${texts.join('\n')}`);
+  const data = new TextEncoder().encode(`v2|${voice}|${texts.join('\n')}`);
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
   return `${readingId}|${voice}|` + [...h.slice(0, 12)].map(x => x.toString(16).padStart(2, '0')).join('');
 }
