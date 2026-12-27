@@ -119,7 +119,11 @@ Newest context first within each section. Dates are when the thing was learned o
 ## Voice quality
 
 - **The int8 Kokoro model is muffled and hissy.** Against the full model on 24 sentences, its 1.5 to 4 kHz band is about 5 dB weaker, its top octave stronger, and on x86 it runs at half the speed. `half-model.mjs` stores the full model's weights as float16 with a Cast back: 163 MB, same speed as the full model, and nearly identical sound.
-- **`VoicePolish.swift` is the radio sound:** low shelf for warmth, a cut at 420 Hz, light presence, a de-esser, two gentle compressors, a trace of saturation, then a limiter that looks ahead. Tune it by ear with `tests/swift-voice` (raw float32 in and out).
+- **`VoicePolish.swift` mixes each voice the way an engineer would.** In order: high-pass, that voice's own EQ, harshness and "s" control that only acts when needed, two light compressors, warmth and presence, bass harmonics, a small room, level, limiter. Tune it by ear with `tests/swift-voice` (raw float32 in and out).
+- **Where the settings come from:** NPR Training's mixing handbook (EQ before compression, 1.5:1 to 2:1, 11 ms attack, 110 ms release, 2 to 3 dB of reduction) and Rob Byers' dialogue chain. The first version used heavier compression and a big low shelf, which is the opposite of both.
+- **The per-voice EQ** goes 60% of the way from the voice's average spectrum to average human speech (Byrne et al., 1994), within a few dB, and never boosts the top. Most women's voices in Kokoro are 4 to 11 dB too strong above 8 kHz, which reads as shrill.
+- **Bass on small speakers:** a phone can't play a voice's lowest notes, so the chain adds their harmonics at 220 to 750 Hz.
+- **Miles (Michael and Fenrir) and Hazel (Heart and Bella)** are blends made by `blend-voices.mjs`, in slots of voices the app doesn't use.
 - **Change the sound, change the cache key** (`AudioCache.key`), or old audio keeps playing. A new model also needs a new thread benchmark key.
 
 ## Shared folder

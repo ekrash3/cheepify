@@ -1,39 +1,122 @@
 import Foundation
 
-/// The broadcast chain: what a good radio studio does to a voice after the microphone. Warmth in the
-/// lows, less boxiness, clear presence, smoothed "s" sounds, gentle compression in two stages, then an
-/// even level with a limiter that never clips. Each piece of speech goes through on its own, so
-/// nothing carries over between pieces. Foundation only, so it can be checked on Linux.
+/// The mix engineer's chain, tuned for hours of listening on phones, laptops, headphones and cars:
+/// each voice's own tone corrected first, then warmth, harshness and "s" sounds held down only when
+/// they appear, light compression in stages, bass harmonics so small speakers suggest the low end
+/// they can't play, a small quiet room, and an even level. Foundation only, so it runs on Linux.
+/// Sources and settings: docs/learnings.md, "Voice quality".
 enum VoicePolish {
     /// Level of the speech itself (pauses not counted), and the highest peak.
     static let targetDb: Float = -17
     static let ceiling: Float = 0.89
+    /// The room rings on this long after a sentence, so its end is never a hard cut.
+    static let tail = 0.22
 
-    static func apply(_ input: [Float], sampleRate sr: Float = 24000) -> [Float] {
-        guard input.count > 240 else { return input }
-        guard let g0 = gain(input, to: -22, floor: 0.01) else { return input }
+    /// EQ per voice in dB at 200, 500, 1000, 2000, 3200 and 5600 Hz, then a shelf from 8 kHz up:
+    /// 60% of the way from the voice's average spectrum to that of average human speech.
+    private static let voice: [Int: [Float]] = [
+        0: [-1.5, 0.5, -0.2, 0.6, 0.3, -1.9, 0],
+        1: [-1.5, 1.0, 0.5, 3, 3, 3, 0],
+        2: [-1.5, 0.1, 0.3, 3.0, 2.5, -0.4, -4.1],
+        3: [-1.5, 1.0, -0.9, 0.4, 0.6, -0.4, -3.6],
+        4: [0.2, 0.2, -1.1, -0.8, -0.8, 0.1, 0],
+        5: [-1.5, 0.4, 1.5, 2.3, 2.8, 1.3, -1.9],
+        6: [-1.5, 1.4, -0.7, -1.9, -4, -4, -4.3],
+        7: [-1.4, 1.4, -1.3, 3.0, 2.8, 2.5, 0],
+        8: [0.9, 0.2, -1.2, -0.8, -1.0, 1.1, 0],
+        9: [-1.2, -0.3, 0.6, -0.1, -1.1, -1.4, -2.1],
+        10: [-1.5, 1.2, -0.5, 0.7, 3, 3, 0],
+        11: [0.1, 0.2, 0.2, -0.9, 0.3, 0.0, 0],
+        12: [-1.5, 0.7, -0.4, 2.1, 2.8, -1.6, -0.6],
+        13: [-1.5, 0.4, -0.7, -1.9, -2.3, -1.5, 0],
+        14: [0.1, 0.7, -0.3, -0.9, 0.0, 1.0, 0],
+        15: [-1.3, 1.0, -0.9, -1.8, -0.3, -1.9, -0.2],
+        16: [0.8, 0.0, 0.0, 1.4, -1.8, -3.6, 0],
+        17: [-0.4, -0.5, 0.3, 2.5, 3, 3, 0],
+        18: [-0.8, 0.3, -0.2, 0.9, 1.2, -0.5, -2.2],
+        19: [0.6, 0.2, -0.2, -0.2, -0.4, 2.4, 0],
+        20: [0.5, -0.4, 0.6, 0.2, 0.9, 1.7, 0],
+        21: [-1.2, -1.6, 0.1, -2.5, -3.3, -2.4, -5.3],
+        22: [-1.5, 0.7, -0.9, -0.6, -1.5, -0.4, -6],
+        23: [-1.1, 1.0, -0.2, 1.8, 1.6, 1.2, 0],
+        24: [-0.0, 0.1, 0.7, 0.8, 1.2, 0.6, 0],
+        25: [-1.3, 0.8, -1.3, -0.4, -1.6, -4, -6],
+        26: [-1.5, 0.6, -0.0, -1.0, -2.4, -3.4, -0.5],
+        27: [-1.2, -0.2, 0.5, -1.3, -0.1, 1.4, 0],
+        45: [-1.5, 0.6, -0.4, 1.4, 1.4, -0.4, -3.8],
+        47: [0.5, 0.3, -0.1, 0.5, -1.1, -1.8, 0],
+    ]
+
+    static func apply(_ input: [Float], voice sid: Int = 3, tail wantsTail: Bool = false, sampleRate sr: Float = 24000) -> [Float] {
+        guard input.count > 240, let g0 = gain(input, to: -24, floor: 0.01) else { return input }
         var x = input.map { $0 * g0 }
+        let eq = voice[sid] ?? [0, 0, 0, 0, 0, 0, -2]
 
-        // Tone
-        let tone = [
-            Biquad.highPass(65, q: 0.7, sr), Biquad.lowShelf(190, db: 3.5, sr), Biquad.peak(420, db: -1.8, q: 0.9, sr),
-            Biquad.peak(3200, db: 1.0, q: 1.0, sr), Biquad.highShelf(9000, db: -1.0, sr),
-        ]
-        for b in tone { b.run(&x) }
-
-        deEss(&x, sr)
-        // Slow and gentle for an even read, then quicker for the close, dense radio sound.
-        compress(&x, threshold: -27, ratio: 2, knee: 10, attack: 0.020, release: 0.250, sr)
-        compress(&x, threshold: -20, ratio: 3, knee: 8, attack: 0.005, release: 0.090, sr)
-        // A trace of saturation: thickens quiet harmonics without audible distortion.
-        for i in x.indices { let d = x[i] * 1.6; x[i] = 0.8 * x[i] + 0.2 * tanhf(d) / 1.6 }
+        // Fix: rumble out, then this voice's own tone.
+        Biquad.highPass(75, q: 0.7, sr).run(&x)
+        for (f, d) in zip([200, 500, 1000, 2000, 3200, 5600] as [Float], eq) where abs(d) >= 0.3 { Biquad.peak(f, db: d, q: 1.0, sr).run(&x) }
+        Biquad.highShelf(7500, db: eq[6] - 1.5, sr).run(&x)
+        // Control: the ear's most tiring band, then "s" sounds, each only while it sticks out.
+        tame(&x, from: 2400, to: 5000, over: 1, amount: 0.5, most: 4, sr)
+        tame(&x, from: 5000, to: nil, over: -2, amount: 0.6, most: 8, sr)
+        // Level: light and slow first, then the 11 ms / 110 ms setting NPR teaches for speech.
+        compress(&x, threshold: -30, ratio: 1.6, knee: 10, attack: 0.030, release: 0.350, sr)
+        compress(&x, threshold: -26, ratio: 1.8, knee: 8, attack: 0.011, release: 0.110, sr)
+        // Character: warmth, enough presence to carry words over a road or a small speaker, and a
+        // dense copy tucked underneath for body.
+        Biquad.lowShelf(210, db: 3.5, sr).run(&x)
+        Biquad.peak(2600, db: 2, q: 0.8, sr).run(&x)
+        var dense = x
+        compress(&dense, threshold: -38, ratio: 6, knee: 6, attack: 0.003, release: 0.080, sr)
+        for i in x.indices { x[i] += 0.35 * dense[i] }
+        bassHarmonics(&x, sr)
+        if wantsTail { x += [Float](repeating: 0, count: Int(Float(tail) * sr)) }
+        room(&x, sr)
 
         if let g = gain(x, to: targetDb, floor: 0.02) { for i in x.indices { x[i] *= g } }
         limit(&x, sr)
-        let f = min(x.count / 2, Int(sr * 0.006))
-        for k in 0..<f { let g = Float(k) / Float(f); x[k] *= g; x[x.count - 1 - k] *= g }
+        let f = min(x.count / 2, Int(sr * 0.006)), out = min(x.count / 2, Int(sr * (wantsTail ? 0.08 : 0.006)))
+        for k in 0..<f { x[k] *= Float(k) / Float(f) }
+        for k in 0..<out { x[x.count - 1 - k] *= Float(k) / Float(out) }
         return x
     }
+
+    /// Small speakers can't move air below about 200 Hz, but the ear hears a missing low note when
+    /// its harmonics are there. Makes those from the voice's fundamental, and only those.
+    private static func bassHarmonics(_ x: inout [Float], _ sr: Float) {
+        var b = x
+        Biquad.lowPass(230, q: 0.7, sr).run(&b); Biquad.lowPass(230, q: 0.7, sr).run(&b)
+        for i in b.indices { let v = b[i] * 5; b[i] = (tanhf(v + 0.6) - 0.537) / 5 }
+        Biquad.highPass(220, q: 0.7, sr).run(&b); Biquad.lowPass(750, q: 0.7, sr).run(&b)
+        for i in x.indices { x[i] += 1.5 * b[i] }
+    }
+
+    /// A small treated room: 12 ms before it answers, no lows to muddy, no highs to hiss, about
+    /// 25 dB under the voice and gone in a third of a second. Felt more than heard.
+    private static func room(_ x: inout [Float], _ sr: Float) {
+        let n = x.count, pre = Int(0.012 * sr)
+        var send = [Float](repeating: 0, count: n)
+        if n > pre { for i in pre..<n { send[i] = x[i - pre] } }
+        Biquad.highPass(260, q: 0.7, sr).run(&send); Biquad.lowPass(4200, q: 0.7, sr).run(&send)
+        var wet = [Float](repeating: 0, count: n)
+        // First reflections off the desk and walls.
+        for (ms, g) in [(3.1, 0.5), (7.3, -0.38), (11.9, 0.3), (17.7, -0.22)] as [(Float, Float)] {
+            let d = Int(ms / 1000 * sr); if n > d { for i in d..<n { wet[i] += g * send[i - d] } }
+        }
+        // The rest of the room: damped combs in parallel, smeared by two all-passes.
+        var late = [Float](repeating: 0, count: n)
+        for ms in [23.3, 27.1, 31.7, 35.9, 40.3, 43.7] as [Float] {
+            let d = Int(ms / 1000 * sr), fb = powf(10, -3 * ms / 1000 / 0.34)
+            var buf = [Float](repeating: 0, count: d), p = 0, lp: Float = 0
+            for i in 0..<n { let y = buf[p]; lp = 0.62 * y + 0.38 * lp; buf[p] = send[i] + fb * lp; late[i] += y / 6; p = p + 1 == d ? 0 : p + 1 }
+        }
+        for ms in [5.0, 1.7] as [Float] {
+            let d = Int(ms / 1000 * sr); var buf = [Float](repeating: 0, count: d), p = 0
+            for i in 0..<n { let y = buf[p], v = late[i] + 0.6 * y; buf[p] = v; late[i] = y - 0.6 * v; p = p + 1 == d ? 0 : p + 1 }
+        }
+        for i in 0..<n { x[i] += roomLevel * (0.6 * wet[i] + late[i]) }
+    }
+    static var roomLevel: Float = 0.13
 
     private static func db(_ v: Float) -> Float { 20 * log10f(max(v, 1e-6)) }
     private static func lin(_ d: Float) -> Float { powf(10, d / 20) }
@@ -49,19 +132,21 @@ enum VoicePolish {
         return n > 0 ? min(lin(target) / (sum / n).squareRoot(), 12) : nil
     }
 
-    /// Turns down only the band above 5 kHz, and only while it is strong for the voice around it.
-    private static func deEss(_ x: inout [Float], _ sr: Float) {
+    /// Turns down one band, and only while it is strong for the voice around it.
+    private static func tame(_ x: inout [Float], from lo: Float, to hi: Float?, over limit: Float, amount: Float, most: Float, _ sr: Float) {
         var low = x
-        Biquad.lowPass(5000, q: 0.7, sr).run(&low)
-        let att = expf(-1 / (0.001 * sr)), rel = expf(-1 / (0.040 * sr)), slow = expf(-1 / (0.120 * sr))
+        Biquad.lowPass(lo, q: 0.7, sr).run(&low)
+        var band = [Float](repeating: 0, count: x.count)
+        for i in x.indices { band[i] = x[i] - low[i] }
+        if let hi = hi { Biquad.lowPass(hi, q: 0.7, sr).run(&band) }
+        let att = expf(-1 / (0.0015 * sr)), rel = expf(-1 / (0.050 * sr)), slow = expf(-1 / (0.150 * sr))
         var eh: Float = 0, ea: Float = 0.05
         for i in x.indices {
-            let h = x[i] - low[i], a = abs(h)
+            let a = abs(band[i])
             eh = a > eh ? att * eh + (1 - att) * a : rel * eh + (1 - rel) * a
             ea = slow * ea + (1 - slow) * abs(x[i])
-            let over = db(eh) - db(max(ea, 0.01)) + 1
-            let g = over > 0 ? lin(-min(over * 0.6, 7)) : 1
-            x[i] = low[i] + h * g
+            let over = db(eh) - db(max(ea, 0.01)) - limit
+            if over > 0 { x[i] -= band[i] * (1 - lin(-min(over * amount, most))) }
         }
     }
 

@@ -17,22 +17,25 @@ enum KokoroVoices {
         ("am_onyx", 17), ("am_puck", 18), ("am_santa", 19),
         ("bf_alice", 20), ("bf_emma", 21), ("bf_isabella", 22), ("bf_lily", 23),
         ("bm_daniel", 24), ("bm_fable", 25), ("bm_george", 26), ("bm_lewis", 27),
+        // Cheepify's own blends (scripts/blend-voices.mjs).
+        ("af_hazel", 45), ("am_miles", 47),
     ].map { key, sid in
         let name = key.dropFirst(3).prefix(1).uppercased() + key.dropFirst(4)
         return Voice(key: key, sid: sid, name: String(name), lang: key.hasPrefix("b") ? "en-GB" : "en-US")
     }
 
-    /// Heart first, then the rest by accent and name.
+    /// Heart and Cheepify's own blends first, then the rest by accent and name.
     static let ordered: [Voice] = all.sorted { a, b in
-        if a.key == "af_heart" || b.key == "af_heart" { return a.key == "af_heart" }
+        let first = ["af_heart", "am_miles", "af_hazel"], i = first.firstIndex(of: a.key) ?? 9, j = first.firstIndex(of: b.key) ?? 9
+        if i != j { return i < j }
         return a.lang == b.lang ? a.name < b.name : a.lang > b.lang
     }
 
     static let defaultKey = "af_heart"
-    /// The second voice of a two-voice reading: Michael, or Heart when the first is a man's voice.
+    /// The second voice of a two-voice reading: Miles, or Heart when the first is a man's voice.
     static func partner(of sid: Int) -> Int {
         let key = all.first { $0.sid == sid }?.key ?? ""
-        return key.dropFirst().first == "m" ? 3 : 16
+        return key.dropFirst().first == "m" ? 3 : 47
     }
 
     static func sid(for key: String) -> Int? { all.first { $0.key == key }?.sid }
@@ -139,6 +142,11 @@ final class KokoroEngine {
     }
     private var unloaded = false
 
+    /// 1x is a slightly unhurried read.
+    private static let pace: Float = 0.94
+    /// The room rings on after a whole sentence, not after a piece cut from the middle of one.
+    private static func endsSentence(_ t: String) -> Bool { t.last { !"\"'”’)]".contains($0) }.map { ".!?…:".contains($0) } ?? false }
+
     /// Call on `queue`. Returns 24 kHz mono float samples.
     func generate(_ text: String, sid: Int, speed: Float) -> [Float] {
         if tts == nil && unloaded, let dir = modelDir {
@@ -147,7 +155,7 @@ final class KokoroEngine {
         }
         guard let tts = tts, let g2p = g2p else { return [] }
         let t0 = CFAbsoluteTimeGetCurrent()
-        let samples = VoicePolish.apply(Self.speak(tts, g2p.phonemes(text), sid: sid, speed: max(0.7, min(2.0, speed))))
+        let samples = VoicePolish.apply(Self.speak(tts, g2p.phonemes(text), sid: sid, speed: max(0.7, min(2.0, speed)) * Self.pace), voice: sid, tail: Self.endsSentence(text))
         let audio = Double(samples.count) / Self.sampleRate
         if audio > 0.3 {
             let r = (CFAbsoluteTimeGetCurrent() - t0) / audio
@@ -177,8 +185,8 @@ final class AudioCache {
     }
 
     static func key(_ text: String, sid: Int, speed: Float) -> String {
-        // "v6": the full-quality model and the broadcast chain (v5 was the int8 model).
-        let d = SHA256.hash(data: Data("v6|\(sid)|\(String(format: "%.2f", speed))|\(text)".utf8))
+        // "v7": the mix per voice, the room and the slower read (v6 was the first broadcast chain).
+        let d = SHA256.hash(data: Data("v7|\(sid)|\(String(format: "%.2f", speed))|\(text)".utf8))
         return d.prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -447,7 +455,7 @@ final class KokoroPlayer {
             let parts = Pieces.of(sentences[j], fast: false)
             for (k, t) in parts.enumerated() {
                 plan.append(Unit(sentence: j, text: t, first: k == 0, last: k == parts.count - 1,
-                                 lead: k > 0 ? Pieces.gap : paraEnds.contains(j - 1) ? 0.45 : 0.12))
+                                 lead: k > 0 ? Pieces.gap : paraEnds.contains(j - 1) ? 0.45 : 0.15))
             }
         }
         let u = plan.removeFirst()

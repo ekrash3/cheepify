@@ -7,7 +7,8 @@
 
 **A much better voice on iPhone**
 - The full-quality Kokoro model replaces the compressed one, which was muffled and hissy. The app is about 50 MB bigger.
-- A broadcast-style sound: warmer lows, clearer speech, softer "s" sounds and an even level.
+- Mixed for hours of listening on phones, laptops, headphones and cars: each voice's tone corrected, a smoother top, more warmth, a small quiet room and an even level.
+- Two new voices, Miles and Hazel, and a slightly less hurried read.
 - Long sentences are split less often, so they flow better.
 
 **From your computer to your phone**
