@@ -94,7 +94,7 @@ Manifest V3. The side panel is the web app's `index.html`. `background.js` adds 
 
 ### `CheepifyKokoro` (default voice)
 
-- sherpa-onnx **2.0.4** OfflineTts with `kokoro-int8-multi-lang-v1_0`, trimmed to English (model, voices, tokens, US word list; about 149 MB). Bundled in the app, fetched by `scripts/fetch-kokoro-model.sh` with a pinned checksum, gitignored.
+- sherpa-onnx **2.0.4** OfflineTts with `kokoro-multi-lang-v1_0`, trimmed to English (model, voices, tokens, US word list; about 198 MB, weights at half precision). Bundled in the app, fetched by `scripts/fetch-kokoro-model.sh` with a pinned checksum, gitignored.
 - **Pronunciation** (`ios/App/App/G2P/EnglishG2P.swift`, data in `g2p-model/`): Kokoro's word list, then -s/-ed/-ing rules, then names from the CMU dictionary, then other endings and compounds, then a 3 MB neural model (swift-bart-g2p), then spelling it out. The engine only ever gets phonemes.
 - **Summaries** (`CheepifySummary.swift`): answers one prompt at a time with Apple's on-device model. Built with `#if canImport(FoundationModels)` and checked for iOS 26, so older phones still run the app; the button is hidden where the phone can't do it.
 - **Scans and photos** (`CheepifyOCR.swift`): pages with no text are drawn by pdf.js, recognized by Apple's Vision on the phone, and laid out by `pdf-blocks.js` like any scan (`setRecognizer` in importers.js).

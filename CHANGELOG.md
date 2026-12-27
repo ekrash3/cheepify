@@ -5,6 +5,11 @@
 **Summaries**
 - iPhone with Apple Intelligence (iOS 26 and later): **Summary** under a reading's title makes a 5, 10 or 20 minute version, talked through by two voices. Apple's model writes it on the phone, so it's free and nothing is uploaded. It's saved as its own reading, so Contents, the sleep timer, locked playback and audio export all work.
 
+**A much better voice on iPhone**
+- The full-quality Kokoro model replaces the compressed one, which was muffled and hissy. The app is about 50 MB bigger.
+- A broadcast-style sound: warmer lows, clearer speech, softer "s" sounds and an even level.
+- Long sentences are split less often, so they flow better.
+
 **From your computer to your phone**
 - Files saved in the shared folder are picked up while the library is open, within about 20 seconds of reaching the phone, with no pull.
 - One damaged file no longer stops the rest. Files that can't be added stay put, and Cheepify says which and why.

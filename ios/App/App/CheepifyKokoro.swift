@@ -3,7 +3,7 @@ import AVFoundation
 import SherpaOnnx
 import CryptoKit
 
-/// Kokoro voices from the bundled model (kokoro-int8-multi-lang-v1_0).
+/// Kokoro voices from the bundled model (kokoro-multi-lang-v1_0, weights at half precision).
 /// Speaker ids come from the model's own `speaker2id` metadata, read from the exact file that
 /// scripts/fetch-kokoro-model.sh pins by checksum. Only the English voices are offered, because
 /// the bundle keeps only English pronunciation data.
@@ -58,14 +58,14 @@ final class KokoroEngine {
     private(set) var rtf: Double = 0
     private(set) var lastRtf: Double = 0
 
-    private static let threadsKey = "cheepify.kokoro.threads.v1"
+    private static let threadsKey = "cheepify.kokoro.threads.v2"
     /// The bundled model folder; tests point it elsewhere.
     var modelDir: URL? = Bundle.main.url(forResource: "kokoro", withExtension: nil)
 
     func load() {
         queue.async {
             guard let dir = self.modelDir,
-                  FileManager.default.fileExists(atPath: dir.appendingPathComponent("model.int8.onnx").path) else {
+                  FileManager.default.fileExists(atPath: dir.appendingPathComponent("model.half.onnx").path) else {
                 self.finish(nil, error: "the model isn't in this build (run npm run ios, then build again)")
                 return
             }
@@ -103,7 +103,7 @@ final class KokoroEngine {
     private static func make(_ dir: URL, threads: Int) -> SherpaOnnxOfflineTtsWrapper? {
         let p = { (f: String) in dir.appendingPathComponent(f).path }
         let kokoro = sherpaOnnxOfflineTtsKokoroModelConfig(
-            model: p("model.int8.onnx"), voices: p("voices.bin"), tokens: p("tokens.txt"),
+            model: p("model.half.onnx"), voices: p("voices.bin"), tokens: p("tokens.txt"),
             lexicon: p("lexicon-us-en.txt"))
         let model = sherpaOnnxOfflineTtsModelConfig(kokoro: kokoro, numThreads: threads, debug: 0)
         var config = sherpaOnnxOfflineTtsConfig(model: model)
@@ -129,7 +129,7 @@ final class KokoroEngine {
         }
     }
 
-    /// Frees the model (about 400 MB) while nothing needs it; the next `generate` loads it again.
+    /// Frees the model (about 600 MB) while nothing needs it; the next `generate` loads it again.
     /// Call on `queue`.
     func unload() {
         guard tts != nil, threads > 0 else { return }
@@ -147,7 +147,7 @@ final class KokoroEngine {
         }
         guard let tts = tts, let g2p = g2p else { return [] }
         let t0 = CFAbsoluteTimeGetCurrent()
-        let samples = Loudness.apply(Self.speak(tts, g2p.phonemes(text), sid: sid, speed: max(0.7, min(2.0, speed))))
+        let samples = VoicePolish.apply(Self.speak(tts, g2p.phonemes(text), sid: sid, speed: max(0.7, min(2.0, speed))))
         let audio = Double(samples.count) / Self.sampleRate
         if audio > 0.3 {
             let r = (CFAbsoluteTimeGetCurrent() - t0) / audio
@@ -158,39 +158,6 @@ final class KokoroEngine {
             #endif
         }
         return samples
-    }
-}
-
-/// Kokoro's raw output peaks around 0.35 to 0.45 of full scale, about 8 dB quieter than it could be,
-/// so the phone's volume ends up high and its hiss with it. A fixed gain (the same for every
-/// sentence, so loudness stays even) with a soft limiter for the rare peak that would clip.
-/// Loudness normalization (#8), the same as the web's `polish` in app/js/locked.js: every sentence
-/// is brought to the same loudness (RMS of its voiced samples, -16 dBFS: about the +7 dB fixed
-/// boost the maintainer liked, since Kokoro's raw voiced level is about -22 dBFS), at most +12 dB, then a
-/// soft limiter for peaks and 6 ms fades so joins don't click.
-enum Loudness {
-    static let targetDb: Float = -16
-    static let maxGainDb: Float = 12
-    static let knee: Float = 0.8
-
-    static func apply(_ x: [Float]) -> [Float] {
-        guard !x.isEmpty else { return x }
-        var sum: Float = 0, count = 0
-        for v in x where abs(v) > 0.01 { sum += v * v; count += 1 }
-        var gain: Float = 1
-        if count > 0 {
-            let rms = (sum / Float(count)).squareRoot()
-            gain = min(powf(10, maxGainDb / 20), powf(10, targetDb / 20) / rms)
-        }
-        var y = x.map { v -> Float in
-            let s = v * gain, a = abs(s)
-            guard a > knee else { return s }
-            let over = (1 - knee) * Float(tanh(Double((a - knee) / (1 - knee))))
-            return s < 0 ? -(knee + over) : knee + over
-        }
-        let f = min(y.count / 2, Int(KokoroEngine.sampleRate * 0.006))
-        if f > 0 { for k in 0..<f { let g = Float(k) / Float(f); y[k] *= g; y[y.count - 1 - k] *= g } }
-        return y
     }
 }
 
@@ -210,8 +177,8 @@ final class AudioCache {
     }
 
     static func key(_ text: String, sid: Int, speed: Float) -> String {
-        // "v5": audio made with EnglishG2P's pronunciations (v4 used espeak-ng for unlisted words).
-        let d = SHA256.hash(data: Data("v5|\(sid)|\(String(format: "%.2f", speed))|\(text)".utf8))
+        // "v6": the full-quality model and the broadcast chain (v5 was the int8 model).
+        let d = SHA256.hash(data: Data("v6|\(sid)|\(String(format: "%.2f", speed))|\(text)".utf8))
         return d.prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -296,7 +263,7 @@ final class AudioCache {
 /// length of what it generates (on the Mac, about 410 MB for short text and 775 MB for 345
 /// characters), and ONNX Runtime keeps that peak. `fast` also makes the first piece short.
 enum Pieces {
-    static let maxChars = 150
+    static let maxChars = 200
     /// Silence between the pieces of one sentence, in seconds.
     static let gap = 0.05
 

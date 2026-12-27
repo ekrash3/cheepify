@@ -116,6 +116,12 @@ Newest context first within each section. Dates are when the thing was learned o
 - **iOS 26 and 27 use different error types** for the same problems, so errors are told apart by the case's name.
 - **Reading text goes in the prompt, never the instructions:** the model puts instructions first, and a reading can contain anything.
 
+## Voice quality
+
+- **The int8 Kokoro model is muffled and hissy.** Against the full model on 24 sentences, its 1.5 to 4 kHz band is about 5 dB weaker, its top octave stronger, and on x86 it runs at half the speed. `half-model.mjs` stores the full model's weights as float16 with a Cast back: 163 MB, same speed as the full model, and nearly identical sound.
+- **`VoicePolish.swift` is the radio sound:** low shelf for warmth, a cut at 420 Hz, light presence, a de-esser, two gentle compressors, a trace of saturation, then a limiter that looks ahead. Tune it by ear with `tests/swift-voice` (raw float32 in and out).
+- **Change the sound, change the cache key** (`AudioCache.key`), or old audio keeps playing. A new model also needs a new thread benchmark key.
+
 ## Shared folder
 
 - **Rehearse sync changes on a copy of a real library.** It found a stray `state.json` directory listed as a folder: a place saved after the reading had moved recreated the old directory. State is now only written where `reading.json` still is.

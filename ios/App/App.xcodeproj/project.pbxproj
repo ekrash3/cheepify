@@ -26,6 +26,7 @@
 		C4EE5C022F00000100CEE001 /* CheepifyImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5C012F00000100CEE001 /* CheepifyImport.swift */; };
 		C4EE5D112F00000100CEE001 /* CheepifyOCR.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5D102F00000100CEE001 /* CheepifyOCR.swift */; };
 		C4EE5DA12F00000100CEE001 /* CheepifySummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5DA02F00000100CEE001 /* CheepifySummary.swift */; };
+		C4EE5DB12F00000100CEE001 /* VoicePolish.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5DB02F00000100CEE001 /* VoicePolish.swift */; };
 		C4EE5D132F00000100CEE001 /* EnglishG2P.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5D122F00000100CEE001 /* EnglishG2P.swift */; };
 		C4EE5D152F00000100CEE001 /* BARTG2P.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5D142F00000100CEE001 /* BARTG2P.swift */; };
 		C4EE5D172F00000100CEE001 /* BARTG2PError.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4EE5D162F00000100CEE001 /* BARTG2PError.swift */; };
@@ -59,6 +60,7 @@
 		C4EE5C012F00000100CEE001 /* CheepifyImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheepifyImport.swift; sourceTree = "<group>"; };
 		C4EE5D102F00000100CEE001 /* CheepifyOCR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CheepifyOCR.swift; path = CheepifyOCR.swift; sourceTree = "<group>"; };
 		C4EE5DA02F00000100CEE001 /* CheepifySummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CheepifySummary.swift; path = CheepifySummary.swift; sourceTree = "<group>"; };
+		C4EE5DB02F00000100CEE001 /* VoicePolish.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VoicePolish.swift; path = VoicePolish.swift; sourceTree = "<group>"; };
 		C4EE5D122F00000100CEE001 /* EnglishG2P.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EnglishG2P.swift; path = G2P/EnglishG2P.swift; sourceTree = "<group>"; };
 		C4EE5D142F00000100CEE001 /* BARTG2P.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BARTG2P.swift; path = G2P/BARTG2P.swift; sourceTree = "<group>"; };
 		C4EE5D162F00000100CEE001 /* BARTG2PError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BARTG2PError.swift; path = G2P/BARTG2PError.swift; sourceTree = "<group>"; };
@@ -122,6 +124,7 @@
 				C4EE5C012F00000100CEE001 /* CheepifyImport.swift */,
 				C4EE5D102F00000100CEE001 /* CheepifyOCR.swift */,
 				C4EE5DA02F00000100CEE001 /* CheepifySummary.swift */,
+				C4EE5DB02F00000100CEE001 /* VoicePolish.swift */,
 				C4EE5D122F00000100CEE001 /* EnglishG2P.swift */,
 				C4EE5D142F00000100CEE001 /* BARTG2P.swift */,
 				C4EE5D162F00000100CEE001 /* BARTG2PError.swift */,
@@ -276,6 +279,7 @@
 				C4EE5C022F00000100CEE001 /* CheepifyImport.swift in Sources */,
 				C4EE5D112F00000100CEE001 /* CheepifyOCR.swift in Sources */,
 				C4EE5DA12F00000100CEE001 /* CheepifySummary.swift in Sources */,
+				C4EE5DB12F00000100CEE001 /* VoicePolish.swift in Sources */,
 				C4EE5D132F00000100CEE001 /* EnglishG2P.swift in Sources */,
 				C4EE5D152F00000100CEE001 /* BARTG2P.swift in Sources */,
 				C4EE5D172F00000100CEE001 /* BARTG2PError.swift in Sources */,
