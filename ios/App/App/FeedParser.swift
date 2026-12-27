@@ -1,0 +1,104 @@
+import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
+
+/// Reads RSS, Atom and RDF feeds into short items. Foundation only, so it is tested off the phone
+/// (tests/swift-feed). A broken feed gives the items before the break.
+final class FeedParser: NSObject, XMLParserDelegate {
+    struct Item { var title = "", url = "", summary = "", time: Double = 0 }
+
+    private var items: [Item] = [], item: Item?, text = "", path: [String] = [], guid = ""
+    private let limit: Int
+
+    private init(limit: Int) { self.limit = limit }
+
+    static func parse(_ data: Data, limit: Int = 25) -> [Item] {
+        let me = FeedParser(limit: limit), parser = XMLParser(data: data)
+        parser.delegate = me
+        parser.shouldResolveExternalEntities = false
+        _ = parser.parse()
+        return me.items
+    }
+
+    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes a: [String: String]) {
+        let n = name.lowercased()
+        path.append(n); text = ""
+        if n == "item" || n == "entry" { item = Item(); guid = "" }
+        // Atom: <link rel="alternate" href="...">
+        if n == "link", item != nil, isField, let href = a["href"], (a["rel"] ?? "alternate") == "alternate", item?.url.isEmpty == true { item?.url = href }
+    }
+
+    /// Directly inside the item, so a picture's own <title> doesn't replace the article's.
+    private var isField: Bool { path.count > 1 && (path[path.count - 2] == "item" || path[path.count - 2] == "entry") }
+
+    func parser(_ parser: XMLParser, foundCharacters s: String) { if item != nil, text.utf8.count < 6000 { text += s } }
+    func parser(_ parser: XMLParser, foundCDATA d: Data) { if item != nil, text.utf8.count < 6000 { text += String(decoding: d.prefix(6000), as: UTF8.self) } }
+
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        let n = name.lowercased(), value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        defer { if !path.isEmpty { path.removeLast() }; text = "" }
+        guard item != nil else { return }
+        if n == "item" || n == "entry" {
+            if item!.url.isEmpty, guid.hasPrefix("http") { item!.url = guid }
+            if !item!.title.isEmpty, item!.url.hasPrefix("http") { items.append(item!) }
+            item = nil
+            if items.count >= limit { parser.abortParsing() }
+            return
+        }
+        guard isField, !value.isEmpty else { return }
+        switch n {
+        case "title": item!.title = Self.plain(value, max: 300)
+        case "link": if item!.url.isEmpty { item!.url = value }
+        case "guid", "id": guid = value
+        case "description", "summary": item!.summary = Self.plain(value, max: 400)
+        case "content:encoded", "content": if item!.summary.isEmpty { item!.summary = Self.plain(value, max: 400) }
+        case "pubdate", "dc:date", "published", "updated":
+            if item!.time == 0 || n == "published" || n == "pubdate" { item!.time = Self.time(value) }
+        default: break
+        }
+    }
+
+    /// Text without tags or entities. Feeds often escape twice, so entities are decoded twice.
+    static func plain(_ s: String, max: Int) -> String {
+        var t = entities(s)
+        t = t.replacingOccurrences(of: "<(script|style)[^>]*>.*?</(script|style)>", with: " ", options: [.regularExpression, .caseInsensitive])
+        t = t.replacingOccurrences(of: "</?[a-zA-Z!][^>]*(>|$)", with: " ", options: .regularExpression)
+        t = entities(t).replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: " ([.,;:!?])", with: "$1", options: .regularExpression)
+        return String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(max))
+    }
+
+    private static let named = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " ", "rsquo": "\u{2019}", "lsquo": "\u{2018}", "rdquo": "\u{201D}", "ldquo": "\u{201C}", "mdash": "\u{2014}", "ndash": "\u{2013}", "hellip": "\u{2026}"]
+    private static func entities(_ s: String) -> String {
+        guard s.contains("&") else { return s }
+        var out = "", rest = Substring(s)
+        while let amp = rest.firstIndex(of: "&") {
+            out += rest[..<amp]
+            let after = rest.index(after: amp)
+            if let semi = rest[after...].prefix(10).firstIndex(of: ";") {
+                let e = String(rest[after..<semi])
+                var hit = named[e]
+                if hit == nil, e.hasPrefix("#") {
+                    let code = e.hasPrefix("#x") || e.hasPrefix("#X") ? UInt32(e.dropFirst(2), radix: 16) : UInt32(e.dropFirst())
+                    hit = code.flatMap { Unicode.Scalar($0) }.map { String(Character($0)) }
+                }
+                if let hit = hit { out += hit; rest = rest[rest.index(after: semi)...]; continue }
+            }
+            out += "&"; rest = rest[after...]
+        }
+        return out + rest
+    }
+
+    /// Milliseconds since 1970, or 0.
+    static func time(_ s: String) -> Double {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        for p in ["EEE, d MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss zzz", "EEE, d MMM yyyy HH:mm Z", "d MMM yyyy HH:mm:ss Z", "yyyy-MM-dd'T'HH:mm:ssXXXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd"] {
+            f.dateFormat = p
+            if let d = f.date(from: s) { return d.timeIntervalSince1970 * 1000 }
+        }
+        return 0
+    }
+}

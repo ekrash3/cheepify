@@ -8,6 +8,7 @@ import { createLibrary, notesMarkdown } from './library.js';
 import { groupNotes, notebookMarkdown, readingMarkdown, notePct } from './notebook.js';
 import { planRange, estimate, sentenceAt, timeOf, renderSegment, splitParts, segKey, cacheGet, cachePut } from './locked.js';
 import { webFs, nativeFs, webFolderSupported } from './library-fs.js';
+import { createDiscover } from './discover-ui.js';
 import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, kokoroStats, resetKokoro, KOKORO_VOICES, KOKORO_DEFAULT_VOICE, mixVoice, partnerVoice, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
 
 const $ = id => document.getElementById(id);
@@ -1385,6 +1386,7 @@ async function debugInfo() {
   const browser = /CriOS/.test(ua) ? 'Chrome (iOS)' : /FxiOS/.test(ua) ? 'Firefox (iOS)' : /EdgiOS|Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'other';
   const eng = nat ? (nat.isKokoro ? 'native Kokoro' : 'native device voice') : lk ? 'locked listening (prepared audio)' : isKokoro() ? 'natural voice, live' : prepOnly() ? 'natural voice, prepares ahead' : 'device voice';
   return [
+    ...(discover && discover.stats() ? [`For you: ${JSON.stringify(discover.stats())}`] : []),
     `Cheepify ${version} · ${NATIVE ? 'iPhone app' : IS_EXT ? 'Chrome extension' : 'web'}${MOBILE ? ' · phone/tablet browser' : ''}`,
     `Browser: ${browser} · ${ua}`,
     `Device: ${navigator.hardwareConcurrency || '?'} cores${navigator.deviceMemory ? ` · ${navigator.deviceMemory} GB` : ''} · ${screen.width}x${screen.height} · isolated ${!!globalThis.crossOriginIsolated}`,
@@ -2146,11 +2148,25 @@ async function importUrl(url, title) {
   const r = await readPage(page.html, page.url || url, cleanup(), title);
   await addReading(r.title, r.paras, 'link', page.url || url);
 }
+// For you (iPhone): the article is fetched as a stranger would see it, so a paywalled page comes
+// back as a few paragraphs. Those are not added; 'short' tells the list to say so.
+const discover = nat ? await createDiscover({
+  plugin: nat.plugin, box: $('foryou'), esc, readings: () => store.listReadings(),
+  add: async it => {
+    const page = await nat.plugin.fetchPage({ url: it.url });
+    if (page.path) return importNativeFile(page.path, page.name, it.title);
+    const r = await readPage(page.html, page.url || it.url, cleanup(), it.title);
+    const words = (r.paras || []).flat().join(' ').split(/\s+/).length;
+    if (words < (it.pay === 'free' ? 80 : 350)) return 'short';
+    return addReading(r.title, r.paras, 'link', it.url);
+  },
+}).catch(e => { console.error(e); return null; }) : null;
 if (nat) {
+  if (discover) discover.wake();
   // Launch: shared items win (the newest opens); otherwise reopen where you were.
   importInbox().then(n => { if (!n) resync(); });
   natp.app.addListener('appStateChange', ({ isActive }) => {
-    if (isActive) importInbox().then(n => { if (!n) resync(); }).then(() => syncLibrary());
+    if (isActive) { importInbox().then(n => { if (!n) resync(); }).then(() => syncLibrary()); if (discover) discover.wake(); }
     else { flushPos(); if (library) library.flush(); }
   });
   nat.plugin.addListener('inbox', () => importInbox());
