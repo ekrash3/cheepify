@@ -1,4 +1,4 @@
-// For you: picks articles from the source catalog (data/sources.json) that fit what the person
+// Discover: picks articles from the source catalog (data/sources.json) that fit what the person
 // reads. Pure and unit-tested. The phone fetches and parses the feeds and scores closeness in
 // meaning (CheepifyDiscover.swift); this turns that into a short, varied list with reasons.
 
@@ -63,8 +63,10 @@ export function candidates(items, state, now, perFeed = 15) {
 }
 
 // closeness: per item { i: index into likes, c: cosine } from the phone, or null without it.
-export function pick(items, likes, { closeness = null, sources, topics = {}, state = {}, readings = [], count = 10, wild = 2, wants = () => true } = {}) {
-  if (!items.length) return [];
+// { picks, pool }: the short list, and everything else worth showing, best first, for browsing by topic.
+export const pick = (items, likes, opts) => plan(items, likes, opts).picks;
+export function plan(items, likes, { closeness = null, sources, topics = {}, state = {}, readings = [], count = 10, wild = 2, wants = () => true } = {}) {
+  if (!items.length) return { picks: [], pool: [] };
   const itemTerms = items.map(it => terms(it.title + ' ' + (it.summary || ''))), titleTerms = items.map(it => terms(it.title));
   const likeTerms = likes.map(l => terms(l.text));
   const df = new Map();
@@ -110,7 +112,16 @@ export function pick(items, likes, { closeness = null, sources, topics = {}, sta
   // Wildcards sit inside the list, not at the bottom where nobody looks.
   const wilds = out.filter(o => o.reason === 'Something different'), rest = out.filter(o => o.reason !== 'Something different');
   wilds.forEach((w, i) => rest.splice(Math.min(rest.length, 3 + i * 4), 0, w));
-  return rest.map(({ terms: _t, fit: _f, why: _w, ...o }) => ({ ...o, name: (src.get(o.source) || {}).name || '', pay: (src.get(o.source) || {}).pay || 'free' }));
+  const dress = ({ terms: _t, fit: _f, why: _w, summary: _s, age: _a, ...o }) => ({ ...o, score: Math.round(o.score * 1000) / 1000, name: (src.get(o.source) || {}).name || '', pay: (src.get(o.source) || {}).pay || 'free' });
+  // The pool: up to 30 a topic, at most 6 from one publication, each story once.
+  const pool = [], byTopic = {}, bySource = {}, taken = new Set(rest.map(o => o.url));
+  for (const it of scored) {
+    const t = byTopic[it.topic] ||= [], k = it.topic + '|' + it.source;
+    if (taken.has(it.url) || t.length >= 30 || (bySource[k] || 0) >= 6) continue;
+    if (t.some(o => jaccard(o.terms, it.terms) > 0.45) || rest.some(o => jaccard(o.terms, it.terms) > 0.45)) continue;
+    bySource[k] = (bySource[k] || 0) + 1; t.push(it); pool.push(it);
+  }
+  return { picks: rest.map(dress), pool: pool.map(dress) };
 }
 
 // Notes that these were shown today. After three days on the list unopened, an article goes.

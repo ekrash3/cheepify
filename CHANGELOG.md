@@ -2,13 +2,15 @@
 
 ## 1.4.0 (unreleased)
 
-**For you (first version, iPhone)**
-- Ten articles picked to match what you read, from 62 publications, each saying why it's there. Tap one to add and open it, or × to pass. You choose topics and publications first; nothing is fetched until then.
+**Discover (first version, iPhone)**
+- Top picks matched to what you read, each saying why it's there, then a few articles per topic. Open a topic to see it all, by best match, newest or publication.
+- Setup is two steps: topics, then any subscriptions. Nothing is fetched until then. Tap an article to add and open it; ⋯ has Add for later, Not for me and Hide.
+- Sources has 62 publications, grouped by topic, with search, sign-ins and anything not working.
 - The phone reads the publications' public headline feeds itself and does the matching itself.
 - Sign in to a publication you subscribe to, once, and its articles are added in full. Or browse the site in the app and tap Add to readings.
 
 **Feels like an iPhone app**
-- A tab bar: Readings, For you, Notebook, Settings.
+- A tab bar: Readings, Discover, Notebook, Settings.
 - Haptics for tabs, playback, choices, dragging, and things finished or gone wrong.
 - Buttons answer a press, and the reader and sheets slide in.
 

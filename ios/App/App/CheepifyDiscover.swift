@@ -2,7 +2,7 @@ import Foundation
 import NaturalLanguage
 import Capacitor
 
-/// For you: fetches the chosen sources' public feeds straight from the publishers, and scores how
+/// Discover: fetches the chosen sources' public feeds straight from the publishers, and scores how
 /// close each headline is in meaning to the person's readings with Apple's on-device language
 /// tools. No server, and what the person reads never leaves the phone. discover.js does the ranking.
 extension CheepifySpeech {

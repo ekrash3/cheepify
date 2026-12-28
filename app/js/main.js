@@ -1408,7 +1408,7 @@ async function debugInfo() {
   const browser = /CriOS/.test(ua) ? 'Chrome (iOS)' : /FxiOS/.test(ua) ? 'Firefox (iOS)' : /EdgiOS|Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'other';
   const eng = nat ? (nat.isKokoro ? 'native Kokoro' : 'native device voice') : lk ? 'locked listening (prepared audio)' : isKokoro() ? 'natural voice, live' : prepOnly() ? 'natural voice, prepares ahead' : 'device voice';
   return [
-    ...(discover && discover.stats() ? [`For you: ${JSON.stringify(discover.stats())}`] : []),
+    ...(discover && discover.stats() ? [`Discover: ${JSON.stringify(discover.stats())}`] : []),
     `Cheepify ${version} · ${NATIVE ? 'iPhone app' : IS_EXT ? 'Chrome extension' : 'web'}${MOBILE ? ' · phone/tablet browser' : ''}`,
     `Browser: ${browser} · ${ua}`,
     `Device: ${navigator.hardwareConcurrency || '?'} cores${navigator.deviceMemory ? ` · ${navigator.deviceMemory} GB` : ''} · ${screen.width}x${screen.height} · isolated ${!!globalThis.crossOriginIsolated}`,
@@ -2171,24 +2171,24 @@ async function importUrl(url, title) {
   const r = await readPage(page.html, page.url || url, cleanup(), title);
   await addReading(r.title, r.paras, 'link', page.url || url);
 }
-// For you (iPhone): gets the article, with the person's own sign-in for sites they signed in to.
+// Discover (iPhone): gets the article, with the person's own sign-in for sites they signed in to.
 // 'short' means the site sent only the opening paragraphs; those are not added.
 async function addArticle(it, page) {
   if (page.path) return importNativeFile(page.path, page.name, it.title);
   const r = await readPage(page.html, page.url || it.url, cleanup(), it.title);
   const words = (r.paras || []).flat().join(' ').split(/\s+/).filter(Boolean).length;
   if (words < (it.pay === 'free' || it.shown ? 80 : 350)) return 'short';
-  return addReading(it.title || r.title, r.paras, 'link', it.url || page.url);
+  return addReading(it.title || r.title, r.paras, 'link', it.url || page.url, { open: !it.later });
 }
 const discover = nat ? await createDiscover({
-  plugin: nat.plugin, box: $('foryou'), esc, buzz, readings: () => store.listReadings(),
+  plugin: nat.plugin, box: $('discover'), esc, buzz, readings: () => store.listReadings(),
   add: async (it, signedIn) => addArticle(it, await (signedIn ? nat.plugin.loadSignedIn({ url: it.url }) : nat.plugin.fetchPage({ url: it.url }))),
   addPage: (it, page) => addArticle({ ...it, shown: true }, page),
 }).catch(e => { console.error(e); return null; }) : null;
 if (nat) {
   setTab('library', true); updateMini();
   // Taps you can feel, kept to moments that mean something: choices, play, and things done.
-  const FEEL = [['.tabbar button,.caret,.chip,[data-min],[data-at],#smaller,#bigger,#mback,#mfwd', 'selection'], ['#play,#mpp', 'medium'], ['[data-done]', 'success'], ['.x.warn', 'warning'], ['.pill,[data-dgo],[data-dno],.open,.more', 'light']];
+  const FEEL = [['.tabbar button,.caret,.chip,.seg button,.dsec,[data-min],[data-at],#smaller,#bigger,#mback,#mfwd', 'selection'], ['#play,#mpp', 'medium'], ['[data-done]', 'success'], ['.x.warn', 'warning'], ['.pill,[data-dgo],[data-dno],.open,.more', 'light']];
   document.addEventListener('click', e => { const hit = !e.target.closest(':disabled') && FEEL.find(([q]) => e.target.closest(q)); if (hit) buzz(hit[1]); }, true);
   document.addEventListener('change', e => { if (e.target.matches('input[type=checkbox],input[type=radio],select,.seek')) buzz('selection'); }, true);
 }

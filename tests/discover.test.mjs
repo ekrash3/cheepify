@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { terms, listenable, cleanUrl, likesFrom, candidates, pick, markShown, markOut } from '../app/js/discover.js';
+import { terms, listenable, cleanUrl, likesFrom, candidates, pick, plan, markShown, markOut } from '../app/js/discover.js';
 const now = Date.UTC(2026, 11, 26), H = 36e5, cat = JSON.parse(fs.readFileSync('app/data/sources.json', 'utf8'));
 const S = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => ({ id, name: id.toUpperCase(), site: id + '.test', pay: 'free', feeds: [] }));
 const T = { world: 'World', science: 'Science', business: 'Business', culture: 'Culture' };
@@ -52,4 +52,11 @@ test('a dismissed source sinks', () => {
   const its = candidates([mk('Alpha bravo charlie delta', 'a', 'world'), mk('Echo foxtrot golf hotel', 'b', 'world', 6)], {}, now);
   assert.equal(pick(its, [], { sources: S, topics: T })[0].source, 'a');
   assert.equal(pick(its, [], { sources: S, topics: T, state: { src: { a: { no: 3 } } } })[0].source, 'b');
+});
+test('the pool holds the rest by topic: no picks, no repeats, six a publication', () => {
+  const its = []; for (let i = 0; i < 40; i++) its.push(mk(`Word${i}a word${i}b word${i}c word${i}d`, S[i % 4].id, i % 2 ? 'world' : 'science', i % 20));
+  const { picks, pool } = plan(candidates(its, {}, now), [], { sources: S, topics: T });
+  const p = new Set(picks.map(x => x.url)); assert.ok(pool.length > 10 && pool.every(x => !p.has(x.url) && x.name));
+  assert.equal(new Set(pool.map(x => x.url)).size, pool.length);
+  const c = {}; pool.forEach(x => { const k = x.topic + x.source; c[k] = (c[k] || 0) + 1; }); assert.ok(Math.max(...Object.values(c)) <= 6);
 });
