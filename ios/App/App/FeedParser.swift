@@ -76,7 +76,7 @@ final class FeedParser: NSObject, XMLParserDelegate {
                   let u = URL(string: plain(href, max: 500), relativeTo: base)?.absoluteURL,
                   u.scheme == "https", u.host == base.host, u.path.hasPrefix(prefix), u.path.count > prefix.count + 8 else { continue }
             let key = u.path, title = plain(String(a[a.index(after: close)...]), max: 200)
-            guard title.count >= 24, title.count <= 180, title.split(separator: " ").count >= 4 else { continue }
+            guard title.count >= 26, title.count <= 180, title.split(separator: " ").count >= 5 else { continue }
             if at[key] != nil { continue }
             at[key] = out.count
             out.append(Item(title: title, url: u.absoluteString, summary: "", time: 0))

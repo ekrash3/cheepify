@@ -29,4 +29,5 @@ check(FeedParser.isFree("{\"isAccessibleForFree\": true}") == true && FeedParser
 check(FeedParser.isFree("{\"isAccessibleForFree\":true,\"hasPart\":{\"isAccessibleForFree\":false}}") == false, "part paywalled")
 check(FeedParser.isFree("<meta property=\"article:content_tier\" content=\"free\">") == true && FeedParser.isFree("<meta content='locked' name='article:content_tier'>") == false && FeedParser.isFree("<p>x") == nil, "tier")
 check(FeedParser.words("<p class=a>One two <b>three</b></p><pre>no no</pre><p>four</p>") == 4, "words")
+check(FeedParser.links("<a href='/article/one-long-slug'>Economics and Global Commerce</a>", base: site, prefix: "/article/").isEmpty, "a section name is not a headline")
 print("feed parser ok")

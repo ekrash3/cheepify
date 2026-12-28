@@ -1,6 +1,6 @@
 // The Discover tab (iPhone app). Top picks, then a few articles per topic; a topic opens in full,
 // sorted by match, newest or publication. The ranking itself is discover.js.
-import { candidates, likesFrom, plan, markShown, markOut, cleanUrl, playable, toCheck } from './discover.js';
+import { candidates, likesFrom, plan, markShown, markOut, cleanUrl, playable, toCheck, mostlyLocked } from './discover.js';
 
 const KEY = 'cheepify-discover', STALE = 4 * 36e5;
 export async function createDiscover({ plugin, box, readings, add, addPage, esc, buzz = () => {} }) {
@@ -103,22 +103,23 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
       st.errors = Object.fromEntries(got.feeds.filter(r => r.error).map(r => [r.url, r.error]));
       const lib = await readings(), have = new Set(lib.map(r => r.url && cleanUrl(r.url)).filter(Boolean));
       const all = candidates(items, st, now).filter(it => !have.has(it.url)), likes = likesFrom(lib, now);
-      let close = new Map(), closeMs = 0;
+      let close = new Map(), closeMs = 0, engine = '';
       if (likes.length && all.length) {
         const c = await plugin.closeness({ items: all.map(it => `${it.title}. ${it.summary || ''}`.slice(0, 260)), likes: likes.map(l => l.text) }).catch(() => null);
+        engine = (c && c.engine) || '';
         if (c && c.matches && c.matches.length === all.length) { close = new Map(all.map((it, i) => [it.url, c.matches[i]])); closeMs = c.ms; }
       }
       st.free = Object.fromEntries(Object.entries(st.free || {}).filter(([, v]) => now - v.t < 30 * 864e5));
       const words = l => l.map(it => ({ ...it, words: (st.free[it.url] || {}).w || 0 }));
-      const rank = () => { const can = all.filter(it => playable(it, byId.get(it.source), st.free, full)); return plan(can, likes, { closeness: close.size ? can.map(it => close.get(it.url)) : null, sources, topics, state: st, readings: lib, wants }); };
+      const rank = () => { const locked = mostlyLocked(all, st.free), can = all.filter(it => playable(it, byId.get(it.source), st.free, full, locked)); return plan(can, likes, { closeness: close.size ? can.map(it => close.get(it.url)) : null, sources, topics, state: st, readings: lib, wants }); };
       const first = rank();
       st = markShown({ ...st, list: words(first.picks), pool: words(first.pool), at: now, v: version }, first.picks, now);
-      st.stats = { feeds: feeds.length, failed: Object.keys(st.errors).length, items: items.length, ranked: all.length, pool: st.pool.length, scanMs: got.ms, closeMs, meaning: !!close.size };
+      st.stats = { feeds: feeds.length, failed: Object.keys(st.errors).length, items: items.length, ranked: all.length, pool: st.pool.length, scanMs: got.ms, closeMs, meaning: !!close.size, engine, likes: likes.length };
       save();
       if (!first.picks.length) note = 'Nothing new right now.';
       // Then the free articles: shown as soon as the publishers' labels are read. The picks stay put.
       const urls = toCheck(all, byId, st.free, full), before = new Set([...st.list, ...st.pool].map(it => it.url));
-      const report = pages => { if (got.debug) plugin.libWrite({ path: '.discover.json', text: JSON.stringify({ at: new Date(now).toISOString(), version, stats: st.stats, feeds: got.feeds.map((r, i) => ({ s: feeds[i].source, t: feeds[i].topic, url: r.url, n: (r.items || []).length, e: r.error, eg: ((r.items || [])[0] || {}).title })), free: urls.map((u, i) => ({ u, ...((pages || [])[i] || {}) })) }, null, 1) }).catch(() => {}); };
+      const report = pages => { if (got.debug) plugin.libWrite({ path: '.discover.json', text: JSON.stringify({ at: new Date(now).toISOString(), version, stats: st.stats, feeds: got.feeds.map((r, i) => ({ s: feeds[i].source, t: feeds[i].topic, url: r.url, n: (r.items || []).length, e: r.error, eg: (r.items || []).slice(0, feeds[i].links ? 6 : 1).map(x => x.title) })), free: urls.map((u, i) => ({ u, ...((pages || [])[i] || {}) })) }, null, 1) }).catch(() => {}); };
       report();
       if (urls.length) {
         freeing = true;
@@ -126,7 +127,7 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
           if (st.at !== now) return;   // a newer scan took over
           const by = new Map(all.map(it => [it.url, byId.get(it.source)]));
           urls.forEach((u, i) => { const p = pages[i] || {}; if (p.code === 200) st.free[u] = { f: p.free === 'yes' && by.get(u).pay === 'paid' && p.words < 200 ? 'no' : p.free, w: p.words || 0, t: now }; });
-          const gone = new Set(all.filter(it => !playable(it, byId.get(it.source), st.free, full)).map(it => it.url)), acted = u => (st.seen[u] || {}).out;
+          const locked = mostlyLocked(all, st.free), gone = new Set(all.filter(it => !playable(it, byId.get(it.source), st.free, full, locked)).map(it => it.url)), acted = u => (st.seen[u] || {}).out;
           st.list = words(st.list.filter(it => !gone.has(it.url)));
           const next = rank(), have2 = new Set(st.list.map(it => it.url)), ok = it => !acted(it.url) && on(byId.get(it.source));
           st.list = words([...st.list, ...next.picks.filter(it => !have2.has(it.url) && ok(it)).slice(0, Math.max(0, first.picks.length - st.list.length))]);

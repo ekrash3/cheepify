@@ -8,7 +8,7 @@ import Capacitor
 extension CheepifySpeech {
     private static let feedSession: URLSession = {
         let c = URLSessionConfiguration.default
-        c.timeoutIntervalForRequest = 12
+        c.timeoutIntervalForRequest = 9
         c.timeoutIntervalForResource = 20
         c.httpMaximumConnectionsPerHost = 3
         c.httpShouldSetCookies = false
@@ -93,7 +93,7 @@ extension CheepifySpeech {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 guard code == 200 else { why = "answered \(code)"; continue }
                 guard data.count < 8 << 20 else { why = "too big"; continue }
-                var items = links.isEmpty ? FeedParser.parse(data) : []
+                var items = FeedParser.parse(data)
                 if items.isEmpty {
                     let html = String(decoding: data, as: UTF8.self), base = resp.url ?? url
                     if !links.isEmpty { items = FeedParser.links(html, base: base, prefix: links) }
@@ -117,14 +117,14 @@ extension CheepifySpeech {
         let likes = (call.getArray("likes") ?? []).compactMap { $0 as? String }
         let started = Date()
         Self.meaning.async {
-            guard !likes.isEmpty, let model = NLEmbedding.sentenceEmbedding(for: .english) else { call.resolve(["matches": [], "ms": 0]); return }
+            guard !likes.isEmpty, let (engine, model) = Self.reader() else { call.resolve(["matches": [], "ms": 0, "engine": "none"]); return }
             func unit(_ s: String) -> [Double]? {
-                if let hit = Self.vectors.object(forKey: s as NSString) as? [Double] { return hit }
-                guard let v = model.vector(for: s) else { return nil }
+                if let hit = Self.vectors.object(forKey: (engine + s) as NSString) as? [Double] { return hit }
+                guard let v = model(s) else { return nil }
                 let len = v.reduce(0) { $0 + $1 * $1 }.squareRoot()
                 guard len > 0 else { return nil }
                 let u = v.map { $0 / len }
-                Self.vectors.setObject(u as NSArray, forKey: s as NSString)
+                Self.vectors.setObject(u as NSArray, forKey: (engine + s) as NSString)
                 return u
             }
             let mine = likes.map { unit($0) }
@@ -142,7 +142,33 @@ extension CheepifySpeech {
                     return ["i": best, "c": top]
                 }
             }
-            call.resolve(["matches": matches, "ms": Int(Date().timeIntervalSince(started) * 1000)])
+            call.resolve(["matches": matches, "ms": Int(Date().timeIntervalSince(started) * 1000), "engine": engine])
         }
+    }
+
+    /// The best way this phone has to turn text into numbers: Apple's sentence model, else its
+    /// newer contextual model (iOS fetches it once), else the average of its word vectors.
+    private static func reader() -> (String, (String) -> [Double]?)? {
+        if let m = NLEmbedding.sentenceEmbedding(for: .english) { return ("sentence", { m.vector(for: $0) }) }
+        func add(_ sum: inout [Double], _ v: [Double]) { if sum.isEmpty { sum = v } else if sum.count == v.count { for i in 0..<v.count { sum[i] += v[i] } } }
+        if #available(iOS 17.0, *), let m = NLContextualEmbedding(language: .english) {
+            if m.hasAvailableAssets, (try? m.load()) != nil {
+                return ("contextual", { text in
+                    guard let r = try? m.embeddingResult(for: text, language: .english) else { return nil }
+                    var sum: [Double] = []
+                    r.enumerateTokenVectors(in: text.startIndex..<text.endIndex) { v, _ in add(&sum, v); return true }
+                    return sum.isEmpty ? nil : sum
+                })
+            }
+            m.requestAssets { _, _ in }   // ready for a later scan
+        }
+        if let m = NLEmbedding.wordEmbedding(for: .english) {
+            return ("words", { text in
+                var sum: [Double] = []
+                for w in text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted) where w.count > 3 { if let v = m.vector(for: w) { add(&sum, v) } }
+                return sum.isEmpty ? nil : sum
+            })
+        }
+        return nil
     }
 }

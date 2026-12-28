@@ -126,14 +126,21 @@ export function plan(items, likes, { closeness = null, sources, topics = {}, sta
 
 // Which articles can be played. A subscription the person hasn't signed in to still has free
 // articles: those are kept once the publisher's own label says so. `free` is url -> { f, w }.
-export const playable = (it, src, free, full) => { const f = (free[it.url] || {}).f; return full(src) || src.pay === 'free' || (src.pay === 'paid' ? f === 'yes' : f !== 'no'); };
+// A mixed site whose checked articles are nearly all locked shows only the ones known to be free.
+export function mostlyLocked(items, free) {
+  const n = {}, out = new Set();
+  for (const it of items) { const f = (free[it.url] || {}).f; if (f == null) continue; const c = n[it.source] ||= [0, 0]; c[0]++; if (f === 'no') c[1]++; }
+  for (const [s, [all, no]] of Object.entries(n)) if (all >= 4 && no / all >= 0.75) out.add(s);
+  return out;
+}
+export const playable = (it, src, free, full, locked = new Set()) => { const f = (free[it.url] || {}).f; return full(src) || src.pay === 'free' || (src.pay === 'paid' || locked.has(src.id) ? f === 'yes' : f !== 'no'); };
 // The articles whose label is worth reading: the newest few per publication that aren't known yet.
-export function toCheck(items, byId, free, full, max = 150) {
+export function toCheck(items, byId, free, full, max = 320) {
   const n = {}, out = [];
   for (const it of items) {
     const s = byId.get(it.source); if (!s || s.pay === 'free' || full(s)) continue;
     n[s.id] = (n[s.id] || 0) + 1;
-    if (n[s.id] <= (s.pay === 'paid' ? 10 : 5) && !free[it.url]) out.push(it.url);
+    if (n[s.id] <= (s.pay === 'paid' ? 20 : 8) && !free[it.url]) out.push(it.url);
   }
   return out.slice(0, max);
 }

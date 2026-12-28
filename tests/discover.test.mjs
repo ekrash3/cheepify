@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { terms, listenable, cleanUrl, likesFrom, candidates, pick, plan, playable, toCheck, markShown, markOut } from '../app/js/discover.js';
+import { terms, listenable, cleanUrl, likesFrom, candidates, pick, plan, playable, toCheck, mostlyLocked, markShown, markOut } from '../app/js/discover.js';
 const now = Date.UTC(2026, 11, 26), H = 36e5, cat = JSON.parse(fs.readFileSync('app/data/sources.json', 'utf8'));
 const S = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => ({ id, name: id.toUpperCase(), site: id + '.test', pay: 'free', feeds: [] }));
 const T = { world: 'World', science: 'Science', business: 'Business', culture: 'Culture' };
@@ -66,5 +66,5 @@ test('subscriptions show only labelled free articles; mixed sites drop the locke
   assert.equal(see('paid'), 'a'); assert.equal(see('some'), 'acd'); assert.equal(see('free'), 'abcd'); assert.equal(see('paid', () => true), 'abcd');
   const by = new Map([['p', { id: 'p', pay: 'paid' }], ['f', { id: 'f', pay: 'free' }]]);
   const its = Array.from({ length: 14 }, (_, i) => ({ source: i % 2 ? 'f' : 'p', url: 'u' + i }));
-  assert.deepEqual(toCheck(its, by, { u0: { f: 'no' } }, none), ['u2', 'u4', 'u6', 'u8', 'u10', 'u12']); assert.deepEqual(toCheck(its, by, {}, () => true), []);
+  assert.deepEqual(toCheck(its, by, { u0: { f: 'no' } }, none), ['u2', 'u4', 'u6', 'u8', 'u10', 'u12']); assert.deepEqual([...mostlyLocked([1, 2, 3, 4].map(i => ({ source: 'm', url: 'm' + i })), { m1: { f: 'no' }, m2: { f: 'no' }, m3: { f: 'no' }, m4: { f: 'yes' } })], ['m']); assert.equal(playable({ url: 'z' }, { id: 'm', pay: 'some' }, {}, none, new Set(['m'])), false); assert.deepEqual(toCheck(its, by, {}, () => true), []);
 });

@@ -68,7 +68,7 @@ const n = await page.evaluate(() => document.querySelectorAll('#lib [data-id], #
 await page.evaluate(() => localStorage.removeItem('__lib'));
 await page.reload();
 await page.waitForFunction(() => /Lost the connection/.test(document.querySelector('#libline').textContent));
-assert.equal(await page.evaluate(() => document.querySelectorAll('#lib [data-id], #lib .items > li').length), n);
+await page.waitForFunction(k => document.querySelectorAll('#lib [data-id], #lib .items > li').length === k, n);   // the list draws after the line
 await snap('phone-lost');
 await page.click('[data-connect]');
 await page.waitForFunction(() => /Synced/.test(document.querySelector('#libline').textContent));
