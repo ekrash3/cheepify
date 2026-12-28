@@ -12,7 +12,7 @@ test('the catalog is well formed', () => {
   assert.equal(new Set(cat.sources.map(s => s.id)).size, cat.sources.length);
   const urls = cat.sources.flatMap(s => s.feeds.map(f => f.url));
   assert.equal(new Set(urls).size, urls.length);
-  for (const s of cat.sources) { assert.ok(['free', 'some', 'paid'].includes(s.pay), s.id); assert.ok(s.feeds.length); for (const f of s.feeds) { assert.match(f.url, /^https:\/\//); assert.ok(cat.topics[f.topic], f.topic); } }
+  for (const s of cat.sources) { assert.ok(['free', 'some', 'paid'].includes(s.pay), s.id); assert.ok(s.feeds.length); for (const f of s.feeds) { assert.match(f.url, /^https:\/\/|^http:\/\/feeds\.harvardbusiness\.org\//); assert.ok(cat.topics[f.topic], f.topic); } }
 });
 test('live pages, video, puzzles and shopping are left out', () => {
   for (const t of ['Election live updates: results', 'Watch: a volcano erupts today', 'Wordle hints for December 26', 'The best deals of the week on TVs']) assert.ok(!listenable({ title: t, url: 'https://a.test/x' }), t);

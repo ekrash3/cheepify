@@ -87,7 +87,7 @@ extension CheepifySpeech {
     private static func readFeed(_ urls: [String], links: String) async -> ([FeedParser.Item], String) {
         var why = "bad address"
         for s in urls {
-            guard let url = URL(string: s), url.scheme == "https" else { continue }
+            guard let url = URL(string: s), url.scheme == "https" || url.host == "feeds.harvardbusiness.org" else { continue }
             do {
                 let (data, resp) = try await feedSession.data(for: request(url, "application/rss+xml,application/atom+xml,application/xml;q=0.9,*/*;q=0.8", "feed reader"))
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0

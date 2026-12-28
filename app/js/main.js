@@ -2182,7 +2182,7 @@ async function addArticle(it, page) {
 }
 const discover = nat ? await createDiscover({
   plugin: nat.plugin, box: $('discover'), esc, buzz, readings: () => store.listReadings(),
-  add: async (it, signedIn) => addArticle(it, await (signedIn ? nat.plugin.loadSignedIn({ url: it.url }) : nat.plugin.fetchPage({ url: it.url }))),
+  add: async (it, signedIn) => addArticle(it, await (signedIn ? nat.plugin.loadSignedIn({ url: it.url }) : nat.plugin.fetchPage({ url: it.url }).catch(() => nat.plugin.loadSignedIn({ url: it.url })))),
   addPage: (it, page) => addArticle({ ...it, shown: true }, page),
 }).catch(e => { console.error(e); return null; }) : null;
 if (nat) {

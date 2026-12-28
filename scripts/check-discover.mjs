@@ -8,7 +8,7 @@ const { page, errs, name, close } = await phone({ scheme: process.env.SCHEME || 
 const snap = async n => { if (shot) { await page.waitForTimeout(350); await page.screenshot({ path: `${shot}/${n}.png` }); } };
 const D = '#discover', count = q => page.$$eval(`${D} ${q}`, x => x.length), text = () => page.textContent(D);
 const has = re => page.waitForFunction(s => new RegExp(s).test(document.querySelector('#discover').textContent), re.source);
-const idle = () => page.waitForFunction(() => !/Checking/.test(document.querySelector('#discover').textContent));
+const idle = () => page.waitForFunction(() => !/Checking|Improving/.test(document.querySelector('#discover').textContent));
 const tab = t => page.click(`#tabbar [data-tab=${t}]`), seen = s => page.isVisible(s), scans = () => page.evaluate(() => __t.scans || 0);
 await page.evaluate(async () => {
   const store = await import('./js/store.js'), { toReading } = await import('./js/text.js');
@@ -34,7 +34,7 @@ assert.equal(await page.textContent(`${D} .dsec h3`), 'Business'); assert.ok(awa
 assert.equal(await page.$eval(`${D} .dsec`, e => e.nextElementSibling.children.length), 3);
 // Subscriptions they don't have: only the articles the publisher labels free, once checked.
 const paidShown = () => page.evaluate(() => { const s = JSON.parse(localStorage.getItem('cheepify-discover')); return [...s.list, ...s.pool].filter(x => x.pay === 'paid' && x.source !== 'economist').map(x => (s.free[x.url] || {}).f); });
-await page.waitForFunction(() => !/Finding more/.test(document.querySelector('#discover').textContent));
+await page.waitForFunction(() => !/Improving/.test(document.querySelector('#discover').textContent));
 const ps = await paidShown(); assert.ok(ps.length > 5 && ps.every(f => f === 'yes'), `${ps.length} free articles from subscriptions`);
 const n0 = await count('li.r'); await page.click('[data-dallp]'); assert.equal(await count('li.r'), n0 + 5); await page.click('[data-dallp]');
 await page.evaluate(() => scrollTo(0, 900)); await snap('4-sections');

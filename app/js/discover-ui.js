@@ -51,7 +51,7 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
     }
     return `<div class="libhead"><h2>Discover</h2><button class="ghost sm" data-dpick="1">Sources</button></div>`
       + (ts.length ? `<nav class="dnav" aria-label="Topics"><div class="chips">${chip('', 'For you')}${ts.map(t => chip(t, topics[t])).join('')}</div></nav>` : '')
-      + `<div class="dmeta"><span role="status" class="${bad ? 'err' : ''}">${busy ? 'Checking your publications…' : freeing ? 'Finding more free articles…' : note || (st.at ? `Updated ${age(st.at)}` : '')}</span><button class="linkish" data-dscan="1"${busy ? ' disabled' : ''}>Refresh</button></div>`
+      + `<div class="dmeta"><span role="status" class="${bad ? 'err' : ''}">${busy ? 'Checking your publications…' : freeing ? 'Improving your picks…' : note || (st.at ? `Updated ${age(st.at)}` : '')}</span><button class="linkish" data-dscan="1"${busy ? ' disabled' : ''}>Refresh</button></div>`
       + (stuck ? `<div class="card" id="dstuck"><p><b>${esc(stuck.title)}</b></p><p>${esc(stuck.name)} only sent the start of this article. ${stuck.pay === 'free' ? '' : signed(stuck.source) ? 'You may need to sign in again.' : 'If you subscribe, sign in and it will play.'}</p><div class="row">${stuck.pay === 'free' ? '' : `<button class="pill sm" data-din="${esc(stuck.source)}">Sign in</button>`}<button class="ghost sm" data-dopen="1">Open the page</button><button class="ghost sm" data-dskip="1">Skip it</button></div></div>` : '')
       + body;
   }
@@ -104,37 +104,40 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
       const lib = await readings(), have = new Set(lib.map(r => r.url && cleanUrl(r.url)).filter(Boolean));
       const all = candidates(items, st, now).filter(it => !have.has(it.url)), likes = likesFrom(lib, now);
       let close = new Map(), closeMs = 0, engine = '';
-      if (likes.length && all.length) {
-        const c = await plugin.closeness({ items: all.map(it => `${it.title}. ${it.summary || ''}`.slice(0, 260)), likes: likes.map(l => l.text) }).catch(() => null);
-        engine = (c && c.engine) || '';
-        if (c && c.matches && c.matches.length === all.length) { close = new Map(all.map((it, i) => [it.url, c.matches[i]])); closeMs = c.ms; }
-      }
       st.free = Object.fromEntries(Object.entries(st.free || {}).filter(([, v]) => now - v.t < 30 * 864e5));
       const words = l => l.map(it => ({ ...it, words: (st.free[it.url] || {}).w || 0 }));
-      const rank = () => { const locked = mostlyLocked(all, st.free), can = all.filter(it => playable(it, byId.get(it.source), st.free, full, locked)); return plan(can, likes, { closeness: close.size ? can.map(it => close.get(it.url)) : null, sources, topics, state: st, readings: lib, wants }); };
+      const rank = () => { const locked = mostlyLocked(all, st.free), can = all.filter(it => playable(it, byId.get(it.source), st.free, full, locked)); return plan(can, likes, { closeness: close.size ? can.map(it => close.get(it.url) || { i: 0, c: -1 }) : null, sources, topics, state: st, readings: lib, wants }); };
       const first = rank();
       st = markShown({ ...st, list: words(first.picks), pool: words(first.pool), at: now, v: version }, first.picks, now);
       st.stats = { feeds: feeds.length, failed: Object.keys(st.errors).length, items: items.length, ranked: all.length, pool: st.pool.length, scanMs: got.ms, closeMs, meaning: !!close.size, engine, likes: likes.length };
       save();
       if (!first.picks.length) note = 'Nothing new right now.';
-      // Then the free articles: shown as soon as the publishers' labels are read. The picks stay put.
+      // Shown now. Then, behind it: closeness in meaning (slow on some phones) and which articles are
+      // free, by the publishers' own labels. The list is ranked again once, when both are in.
       const urls = toCheck(all, byId, st.free, full), before = new Set([...st.list, ...st.pool].map(it => it.url));
-      const report = pages => { if (got.debug) plugin.libWrite({ path: '.discover.json', text: JSON.stringify({ at: new Date(now).toISOString(), version, stats: st.stats, feeds: got.feeds.map((r, i) => ({ s: feeds[i].source, t: feeds[i].topic, url: r.url, n: (r.items || []).length, e: r.error, eg: (r.items || []).slice(0, feeds[i].links ? 6 : 1).map(x => x.title) })), free: urls.map((u, i) => ({ u, ...((pages || [])[i] || {}) })) }, null, 1) }).catch(() => {}); };
+      const report = pages => { if (got.debug) plugin.libWrite({ path: '.discover.json', text: JSON.stringify({ at: new Date(now).toISOString(), version, stats: st.stats, feeds: got.feeds.map((r, i) => ({ s: feeds[i].source, t: feeds[i].topic, url: r.url, n: (r.items || []).length, e: r.error, eg: (r.items || []).slice(0, feeds[i].links ? 6 : 1).map(x => x.title) })), shown: every().reduce((n, it) => { n[it.source] = (n[it.source] || 0) + 1; return n; }, {}), free: urls.map((u, i) => ({ u, ...((pages || [])[i] || {}) })) }, null, 1) }).catch(() => {}); };
       report();
-      if (urls.length) {
+      const pre = new Map([...first.picks, ...first.pool].map((it, i) => [it.url, i])), near = all.slice().sort((a, b) => (pre.get(a.url) ?? 1e6) - (pre.get(b.url) ?? 1e6)).slice(0, 700);
+      const meaning = !likes.length || !near.length ? Promise.resolve() : plugin.closeness({ items: near.map(it => `${it.title}. ${it.summary || ''}`.slice(0, 260)), likes: likes.map(l => l.text) }).then(c => {
+        engine = c.engine || ''; closeMs = c.ms || 0;
+        if (c.matches && c.matches.length === near.length) close = new Map(near.map((it, i) => [it.url, c.matches[i]]));
+      }).catch(e => console.error(e));
+      if (urls.length || likes.length) {
         freeing = true;
-        plugin.checkFree({ urls }).then(({ pages, ms }) => {
+        Promise.all([urls.length ? plugin.checkFree({ urls }) : { pages: [], ms: 0 }, meaning]).then(([{ pages, ms }]) => {
           if (st.at !== now) return;   // a newer scan took over
           const by = new Map(all.map(it => [it.url, byId.get(it.source)]));
           urls.forEach((u, i) => { const p = pages[i] || {}; if (p.code === 200) st.free[u] = { f: p.free === 'yes' && by.get(u).pay === 'paid' && p.words < 200 ? 'no' : p.free, w: p.words || 0, t: now }; });
           const locked = mostlyLocked(all, st.free), gone = new Set(all.filter(it => !playable(it, byId.get(it.source), st.free, full, locked)).map(it => it.url)), acted = u => (st.seen[u] || {}).out;
           st.list = words(st.list.filter(it => !gone.has(it.url)));
-          const next = rank(), have2 = new Set(st.list.map(it => it.url)), ok = it => !acted(it.url) && on(byId.get(it.source));
-          st.list = words([...st.list, ...next.picks.filter(it => !have2.has(it.url) && ok(it)).slice(0, Math.max(0, first.picks.length - st.list.length))]);
+          const next = rank(), ok = it => !acted(it.url) && on(byId.get(it.source));
+          // New picks replace the first ones only while nobody is looking at them.
+          const looking = !box.hidden && box.offsetParent && view === 'list', have2 = new Set(st.list.map(it => it.url));
+          st.list = words(looking ? [...st.list, ...next.picks.filter(it => !have2.has(it.url) && ok(it)).slice(0, Math.max(0, first.picks.length - st.list.length))] : next.picks.filter(ok));
           const kept = new Set(st.list.map(it => it.url));
           st.pool = words([...next.picks, ...next.pool].filter(it => !kept.has(it.url) && ok(it)).sort((a, b) => b.score - a.score));
-          st.stats = { ...st.stats, pool: st.pool.length, checked: urls.length, freeFound: st.pool.filter(it => it.pay === 'paid' && !before.has(it.url)).length, freeMs: ms };
-          save(); report(pages);
+          st.stats = { ...st.stats, closeMs, engine, meaning: !!close.size, pool: st.pool.length, checked: urls.length, freeFound: st.pool.filter(it => it.pay === 'paid' && !before.has(it.url)).length, freeMs: ms };
+          st = markShown(st, st.list, now); save(); report(pages);
         }).catch(e => console.error(e)).finally(() => { freeing = false; if (view === 'list' && !adding) render(); });
       }
     } catch (e) { console.error(e); note = "Couldn't look for articles. Tap Refresh to try again."; bad = true; }
