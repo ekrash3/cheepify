@@ -1,18 +1,21 @@
 // The Discover tab (iPhone app). Top picks, then a few articles per topic; a topic opens in full,
 // sorted by match, newest or publication. The ranking itself is discover.js.
-import { candidates, likesFrom, plan, markShown, markOut, cleanUrl } from './discover.js';
+import { candidates, likesFrom, plan, markShown, markOut, cleanUrl, playable, toCheck } from './discover.js';
 
 const KEY = 'cheepify-discover', STALE = 4 * 36e5;
 export async function createDiscover({ plugin, box, readings, add, addPage, esc, buzz = () => {} }) {
-  const { sources, topics } = await (await fetch('data/sources.json')).json();
+  const { sources, topics, version } = await (await fetch('data/sources.json')).json();
   const byId = new Map(sources.map(s => [s.id, s]));
   let st = {}; try { st = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* start fresh */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch { /* the list still shows */ } };
-  let busy = false, view = st.ready ? 'list' : 'setup1', note = '', bad = false, adding = '', stuck = null;
-  let topic = '', sort = 'best', allPicks = false, more = '';                       // the list
+  let busy = false, freeing = false, view = st.ready ? 'list' : 'setup1', note = '', bad = false, adding = '', stuck = null;
+  let topic = '', sort = 'pub', allPicks = false, more = '';                       // the list
   let find = '', show = 'all', changed = false; const open = new Set();             // the sources
-  // Free publications start on. Subscriptions start off: there's no point picking what can't be opened.
-  const on = s => ((st.use || {})[s.id] ?? s.pay !== 'paid');
+  const openPub = new Set();                                                        // publications opened in a topic
+  // Everything starts on. A subscription the person doesn't have shows only its free articles.
+  if (st.use && !st.subs) { st.subs = {}; for (const s of sources) if (s.pay === 'paid' && st.use[s.id]) { st.subs[s.id] = true; delete st.use[s.id]; } }
+  const on = s => (st.use || {})[s.id] ?? true;
+  const full = s => signed(s.id) || !!(st.subs || {})[s.id];
   const mine = () => Object.keys(st.topics || {});
   const wants = t => !mine().length || !!st.topics[t];
   const signed = id => !!(st.signed || {})[id];
@@ -24,7 +27,7 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
   // ---- the list ----
   const row = (it, { why = false, pub = true } = {}) => {
     const u = esc(it.url), isMore = more === it.url;
-    const bits = [pub ? esc(it.name) : '', age(it.time), it.pay === 'paid' && !signed(it.source) ? 'Subscription' : ''].filter(Boolean).join(' · ');
+    const bits = [pub ? esc(it.name) : '', age(it.time), it.words > 200 ? `${Math.max(1, Math.round(it.words / 175))} min` : '', it.pay === 'paid' && !full(byId.get(it.source)) ? 'Free article' : ''].filter(Boolean).join(' · ');
     return `<li class="r"><button class="open" data-dgo="${u}"${adding ? ' disabled' : ''}>${why ? `<span class="why">${esc(it.reason)}</span>` : ''}<span class="t">${esc(it.title)}</span><span class="m">${adding === it.url ? 'Getting the article…' : bits}</span></button>`
       + `<button class="more" data-dmore="${u}" aria-expanded="${isMore}" aria-label="More for ${esc(it.title)}">⋯</button>`
       + (isMore ? `<span class="act"><button class="x" data-dlater="${u}">Add for later</button><button class="x" data-dno="${u}">Not for me</button><button class="x" data-dhide="${esc(it.source)}">Hide ${esc(it.name)}</button></span>` : '') + `</li>`;
@@ -42,13 +45,13 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
         + ts.map(t => { const l = pool.filter(it => it.topic === t); return l.length ? `<div class="dsecw"><button class="dsec" data-dt="${t}"><h3>${esc(topics[t])}</h3><span>See all ${inTopic(t).length} ›</span></button>${ul(l.slice(0, 3))}</div>` : ''; }).join('');
     } else {
       const l = inTopic(topic);
-      body = `<div class="seg" role="group" aria-label="Sort by">${[['best', 'Best match'], ['new', 'Newest'], ['pub', 'Publication']].map(([k, n]) => `<button data-dsort="${k}" aria-pressed="${sort === k}">${n}</button>`).join('')}</div>`
-        + (sort === 'pub' ? [...new Map(l.map(it => [it.source, byId.get(it.source)])).values()].filter(Boolean).sort(az).map(s => `<h4 class="pub">${esc(s.name)}</h4>${ul(l.filter(it => it.source === s.id).sort((a, b) => b.time - a.time), { pub: false })}`).join('')
+      body = `<div class="seg" role="group" aria-label="Sort by">${[['pub', 'Publication'], ['best', 'Best match'], ['new', 'Newest']].map(([k, n]) => `<button data-dsort="${k}" aria-pressed="${sort === k}">${n}</button>`).join('')}</div>`
+        + (sort === 'pub' ? [...new Map(l.map(it => [it.source, byId.get(it.source)])).values()].filter(Boolean).sort(az).map(s => { const g = l.filter(it => it.source === s.id).sort((a, b) => b.time - a.time), k = topic + '|' + s.id, o = openPub.has(k); return `<div class="dgrp lib"><div class="fhead"><button class="caret" data-dpub="${k}" aria-expanded="${o}"><span class="tri" aria-hidden="true"${o ? ' style="transform:rotate(90deg)"' : ''}>›</span><span class="pub">${esc(s.name)}</span><span class="c">${g.length}</span></button></div>${o ? ul(g, { pub: false }) : ''}</div>`; }).join('')
           : ul(sort === 'new' ? l.sort((a, b) => b.time - a.time) : l));
     }
     return `<div class="libhead"><h2>Discover</h2><button class="ghost sm" data-dpick="1">Sources</button></div>`
       + (ts.length ? `<nav class="dnav" aria-label="Topics"><div class="chips">${chip('', 'For you')}${ts.map(t => chip(t, topics[t])).join('')}</div></nav>` : '')
-      + `<div class="dmeta"><span role="status" class="${bad ? 'err' : ''}">${busy ? 'Checking your publications…' : note || (st.at ? `Updated ${age(st.at)}` : '')}</span><button class="linkish" data-dscan="1"${busy ? ' disabled' : ''}>Refresh</button></div>`
+      + `<div class="dmeta"><span role="status" class="${bad ? 'err' : ''}">${busy ? 'Checking your publications…' : freeing ? 'Finding more free articles…' : note || (st.at ? `Updated ${age(st.at)}` : '')}</span><button class="linkish" data-dscan="1"${busy ? ' disabled' : ''}>Refresh</button></div>`
       + (stuck ? `<div class="card" id="dstuck"><p><b>${esc(stuck.title)}</b></p><p>${esc(stuck.name)} only sent the start of this article. ${stuck.pay === 'free' ? '' : signed(stuck.source) ? 'You may need to sign in again.' : 'If you subscribe, sign in and it will play.'}</p><div class="row">${stuck.pay === 'free' ? '' : `<button class="pill sm" data-din="${esc(stuck.source)}">Sign in</button>`}<button class="ghost sm" data-dopen="1">Open the page</button><button class="ghost sm" data-dskip="1">Skip it</button></div></div>` : '')
       + body;
   }
@@ -56,12 +59,12 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
   // ---- setup: two short steps ----
   const topicChips = () => `<div class="chips big">${Object.entries(topics).map(([t, l]) => `<button class="chip" data-dtop="${t}" aria-pressed="${!!(st.topics || {})[t]}">${esc(l)}</button>`).join('')}</div>`;
   const setup1 = () => `<h2>Discover</h2><p>Articles worth hearing, matched to what you read. What do you like to hear about?</p>${topicChips()}<div class="go"><button class="pill" data-dnext="1">Next</button></div>`;
-  const setup2 = () => `<h2>Any subscriptions?</h2><p>Tap the ones you pay for. ${sources.filter(s => s.pay !== 'paid').length} free publications are already on.</p><div class="chips">${sources.filter(s => s.pay === 'paid').sort(az).map(s => `<button class="chip" data-duse="${esc(s.id)}" aria-pressed="${on(s)}">${esc(s.name)}</button>`).join('')}</div>`
+  const setup2 = () => `<h2>Any subscriptions?</h2><p>Tap the ones you pay for. The rest still show their free articles, along with ${sources.filter(s => s.pay !== 'paid').length} other publications.</p><div class="chips">${sources.filter(s => s.pay === 'paid').sort(az).map(s => `<button class="chip" data-duse="${esc(s.id)}" aria-pressed="${!!(st.subs || {})[s.id]}">${esc(s.name)}</button>`).join('')}</div>`
     + `<p class="note">Your phone checks the publications directly. What you read stays on it.</p><div class="go"><button class="pill" data-don="1">Find articles</button><button class="ghost" data-dprev="1">Back</button></div>`;
 
   // ---- sources ----
   const status = s => { const err = st.errors || {}, down = s.feeds.filter(f => err[f.url]); return !on(s) || !down.length ? '' : down.length === s.feeds.length ? `Not working: ${err[down[0].url]}` : `${down.length} of ${s.feeds.length} feeds not working`; };
-  const srow = s => `<div class="srow"><label class="ck"><input type="checkbox" data-dsrc="${esc(s.id)}"${on(s) ? ' checked' : ''}><span>${esc(s.name)}<span class="note">${[signed(s.id) ? 'Signed in' : { free: 'Free', some: 'Some free', paid: 'Subscription' }[s.pay], esc(status(s))].filter(Boolean).join(' · ')}</span></span></label>`
+  const srow = s => `<div class="srow"><label class="ck"><input type="checkbox" data-dsrc="${esc(s.id)}"${on(s) ? ' checked' : ''}><span>${esc(s.name)}<span class="note">${[signed(s.id) ? 'Signed in' : { free: 'Free', some: 'Some free', paid: full(s) ? 'Subscription' : 'Free articles only' }[s.pay], esc(status(s))].filter(Boolean).join(' · ')}</span></span></label>`
     + (s.pay !== 'free' && on(s) ? (signed(s.id) ? `<button class="x" data-dout="${esc(s.id)}">Sign out</button>` : `<button class="ghost sm" data-din="${esc(s.id)}">Sign in</button>`) : '') + `</div>`;
   function sourceList() {
     const q = find.trim().toLowerCase();
@@ -94,21 +97,45 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
     try {
       const now = Date.now(), feeds = sources.filter(on).flatMap(s => s.feeds.map(f => ({ ...f, source: s.id })));
       if (!feeds.length) { note = 'Turn on a publication under Sources.'; bad = true; return; }
-      const got = await plugin.scanFeeds({ urls: feeds.map(f => f.url) });
-      const items = got.feeds.flatMap((r, i) => (r.items || []).map(it => ({ ...it, source: feeds[i].source, topic: feeds[i].topic })));
+      const got = await plugin.scanFeeds({ feeds: feeds.map(f => ({ urls: [f.url, ...(f.alt || [])], ...(f.links ? { links: f.links } : {}) })) });
+      const items = got.feeds.flatMap((r, i) => (r.items || []).map((it, n) => ({ ...it, time: it.time || now - 36e5 * (24 + n), source: feeds[i].source, topic: feeds[i].topic })));
       if (!items.length) { note = "Couldn't reach any publications. Check your connection."; bad = true; return; }
       st.errors = Object.fromEntries(got.feeds.filter(r => r.error).map(r => [r.url, r.error]));
       const lib = await readings(), have = new Set(lib.map(r => r.url && cleanUrl(r.url)).filter(Boolean));
-      const fresh = candidates(items, st, now).filter(it => !have.has(it.url)), likes = likesFrom(lib, now);
-      let close = null, closeMs = 0;
-      if (likes.length && fresh.length) {
-        const c = await plugin.closeness({ items: fresh.map(it => `${it.title}. ${it.summary || ''}`.slice(0, 260)), likes: likes.map(l => l.text) }).catch(() => null);
-        if (c && c.matches && c.matches.length === fresh.length) { close = c.matches; closeMs = c.ms; }
+      const all = candidates(items, st, now).filter(it => !have.has(it.url)), likes = likesFrom(lib, now);
+      let close = new Map(), closeMs = 0;
+      if (likes.length && all.length) {
+        const c = await plugin.closeness({ items: all.map(it => `${it.title}. ${it.summary || ''}`.slice(0, 260)), likes: likes.map(l => l.text) }).catch(() => null);
+        if (c && c.matches && c.matches.length === all.length) { close = new Map(all.map((it, i) => [it.url, c.matches[i]])); closeMs = c.ms; }
       }
-      const { picks, pool } = plan(fresh, likes, { closeness: close, sources, topics, state: st, readings: lib, wants });
-      st = markShown({ ...st, list: picks, pool, at: now, stats: { feeds: feeds.length, failed: Object.keys(st.errors).length, items: items.length, ranked: fresh.length, pool: pool.length, scanMs: got.ms, closeMs, meaning: !!close } }, picks, now);
+      st.free = Object.fromEntries(Object.entries(st.free || {}).filter(([, v]) => now - v.t < 30 * 864e5));
+      const words = l => l.map(it => ({ ...it, words: (st.free[it.url] || {}).w || 0 }));
+      const rank = () => { const can = all.filter(it => playable(it, byId.get(it.source), st.free, full)); return plan(can, likes, { closeness: close.size ? can.map(it => close.get(it.url)) : null, sources, topics, state: st, readings: lib, wants }); };
+      const first = rank();
+      st = markShown({ ...st, list: words(first.picks), pool: words(first.pool), at: now, v: version }, first.picks, now);
+      st.stats = { feeds: feeds.length, failed: Object.keys(st.errors).length, items: items.length, ranked: all.length, pool: st.pool.length, scanMs: got.ms, closeMs, meaning: !!close.size };
       save();
-      if (!picks.length) note = 'Nothing new right now.';
+      if (!first.picks.length) note = 'Nothing new right now.';
+      // Then the free articles: shown as soon as the publishers' labels are read. The picks stay put.
+      const urls = toCheck(all, byId, st.free, full), before = new Set([...st.list, ...st.pool].map(it => it.url));
+      const report = pages => { if (got.debug) plugin.libWrite({ path: '.discover.json', text: JSON.stringify({ at: new Date(now).toISOString(), version, stats: st.stats, feeds: got.feeds.map((r, i) => ({ s: feeds[i].source, t: feeds[i].topic, url: r.url, n: (r.items || []).length, e: r.error, eg: ((r.items || [])[0] || {}).title })), free: urls.map((u, i) => ({ u, ...((pages || [])[i] || {}) })) }, null, 1) }).catch(() => {}); };
+      report();
+      if (urls.length) {
+        freeing = true;
+        plugin.checkFree({ urls }).then(({ pages, ms }) => {
+          if (st.at !== now) return;   // a newer scan took over
+          const by = new Map(all.map(it => [it.url, byId.get(it.source)]));
+          urls.forEach((u, i) => { const p = pages[i] || {}; if (p.code === 200) st.free[u] = { f: p.free === 'yes' && by.get(u).pay === 'paid' && p.words < 200 ? 'no' : p.free, w: p.words || 0, t: now }; });
+          const gone = new Set(all.filter(it => !playable(it, byId.get(it.source), st.free, full)).map(it => it.url)), acted = u => (st.seen[u] || {}).out;
+          st.list = words(st.list.filter(it => !gone.has(it.url)));
+          const next = rank(), have2 = new Set(st.list.map(it => it.url)), ok = it => !acted(it.url) && on(byId.get(it.source));
+          st.list = words([...st.list, ...next.picks.filter(it => !have2.has(it.url) && ok(it)).slice(0, Math.max(0, first.picks.length - st.list.length))]);
+          const kept = new Set(st.list.map(it => it.url));
+          st.pool = words([...next.picks, ...next.pool].filter(it => !kept.has(it.url) && ok(it)).sort((a, b) => b.score - a.score));
+          st.stats = { ...st.stats, pool: st.pool.length, checked: urls.length, freeFound: st.pool.filter(it => it.pay === 'paid' && !before.has(it.url)).length, freeMs: ms };
+          save(); report(pages);
+        }).catch(e => console.error(e)).finally(() => { freeing = false; if (view === 'list' && !adding) render(); });
+      }
     } catch (e) { console.error(e); note = "Couldn't look for articles. Tap Refresh to try again."; bad = true; }
     finally { busy = false; if (view === 'list') render(); }
   }
@@ -129,11 +156,12 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
     const b = e.target.closest('button'); if (!b) return;
     const d = b.dataset, at = u => every().find(x => x.url === u);
     if (d.dtop) { flip('topics', d.dtop, (st.topics || {})[d.dtop] ? null : true); changed = true; b.setAttribute('aria-pressed', !!(st.topics || {})[d.dtop]); return; }
-    if (d.duse) { flip('use', d.duse, !on(byId.get(d.duse))); b.setAttribute('aria-pressed', on(byId.get(d.duse))); return; }
+    if (d.duse) { flip('subs', d.duse, (st.subs || {})[d.duse] ? null : true); b.setAttribute('aria-pressed', !!st.subs[d.duse]); return; }
     if (d.dnext) return go('setup2');
     if (d.dprev) return go('setup1');
     if (d.don) { st.ready = true; save(); go('list'); return scan(); }
     if (d.dt != null) { topic = d.dt; more = ''; render(); scrollTo(0, 0); const c = box.querySelector('.dnav [aria-pressed=true]'); if (c) c.scrollIntoView({ inline: 'center', block: 'nearest' }); return; }
+    if (d.dpub) { if (!openPub.delete(d.dpub)) openPub.add(d.dpub); return render(); }
     if (d.dsort) { sort = d.dsort; return render(); }
     if (d.dallp) { allPicks = !allPicks; return render(); }
     if (d.dmore) { more = more === d.dmore ? '' : d.dmore; return render(); }
@@ -145,13 +173,13 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
     if (d.dskip && stuck) { const it = stuck; stuck = null; drop(it, 'skip'); return render(); }
     if (d.dno) { const it = at(d.dno); if (it) { if (stuck && stuck.url === it.url) stuck = null; drop(it, 'no'); render(); } return; }
     if (d.dhide) { const s = byId.get(d.dhide); flip('use', s.id, false); cut(x => x.source !== s.id); more = ''; save(); return say(`${esc(s.name)} is off. Turn it back on under Sources.`); }
-    if (d.dout) { await plugin.forgetSite({ site: byId.get(d.dout).site }); flip('signed', d.dout, null); return render(); }
+    if (d.dout) { await plugin.forgetSite({ site: byId.get(d.dout).site }); flip('signed', d.dout, null); changed = true; return render(); }
     // The site opens in the app. Whatever they tap Add on there is added; closing it counts as signed in.
     if (d.din || d.dopen) {
       const it = stuck, s = byId.get(d.din || it.source);
       const page = await plugin.openSite({ url: d.dopen ? it.url : `https://${/^[^.]+\.([^.]+|co\.uk)$/.test(s.site) ? 'www.' : ''}${s.site}`, title: s.name }).catch(() => null);
       if (!page) return;
-      if (d.din) flip('signed', s.id, true);
+      if (d.din) { flip('signed', s.id, true); changed = true; }
       if (page.added) return take(d.dopen ? it : { url: cleanUrl(page.url), source: s.id, title: '', name: s.name, pay: s.pay }, () => addPage(d.dopen ? it : { url: cleanUrl(page.url), title: '', pay: s.pay }, page));
       if (d.din && it) return take(it, () => add(it, true));
       return render();
@@ -161,5 +189,5 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
   box.addEventListener('change', e => { const id = e.target.dataset && e.target.dataset.dsrc; if (id) { flip('use', id, e.target.checked); changed = true; box.querySelector('#dsl').innerHTML = sourceList(); } });
   box.addEventListener('input', e => { if (e.target.id === 'dfind') { find = e.target.value; box.querySelector('#dsl').innerHTML = sourceList(); } });
   render();
-  return { wake() { if (st.ready && !busy && view === 'list' && (!st.pool || Date.now() - (st.at || 0) > STALE)) scan(); }, stats: () => st.stats };
+  return { wake() { if (st.ready && !busy && view === 'list' && (!st.pool || st.v !== version || Date.now() - (st.at || 0) > STALE)) scan(); }, stats: () => st.stats };
 }

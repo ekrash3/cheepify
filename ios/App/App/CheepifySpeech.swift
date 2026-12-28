@@ -39,6 +39,7 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         CAPPluginMethod(name: "takeInbox", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scanFeeds", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeness", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "checkFree", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "haptic", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openSite", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "loadSignedIn", returnType: CAPPluginReturnPromise),

@@ -113,15 +113,29 @@ export function plan(items, likes, { closeness = null, sources, topics = {}, sta
   const wilds = out.filter(o => o.reason === 'Something different'), rest = out.filter(o => o.reason !== 'Something different');
   wilds.forEach((w, i) => rest.splice(Math.min(rest.length, 3 + i * 4), 0, w));
   const dress = ({ terms: _t, fit: _f, why: _w, summary: _s, age: _a, ...o }) => ({ ...o, score: Math.round(o.score * 1000) / 1000, name: (src.get(o.source) || {}).name || '', pay: (src.get(o.source) || {}).pay || 'free' });
-  // The pool: up to 30 a topic, at most 6 from one publication, each story once.
+  // The pool: up to 120 a topic, at most 8 from one publication, each story once.
   const pool = [], byTopic = {}, bySource = {}, taken = new Set(rest.map(o => o.url));
   for (const it of scored) {
     const t = byTopic[it.topic] ||= [], k = it.topic + '|' + it.source;
-    if (taken.has(it.url) || t.length >= 30 || (bySource[k] || 0) >= 6) continue;
+    if (taken.has(it.url) || t.length >= 120 || (bySource[k] || 0) >= 8) continue;
     if (t.some(o => jaccard(o.terms, it.terms) > 0.45) || rest.some(o => jaccard(o.terms, it.terms) > 0.45)) continue;
     bySource[k] = (bySource[k] || 0) + 1; t.push(it); pool.push(it);
   }
   return { picks: rest.map(dress), pool: pool.map(dress) };
+}
+
+// Which articles can be played. A subscription the person hasn't signed in to still has free
+// articles: those are kept once the publisher's own label says so. `free` is url -> { f, w }.
+export const playable = (it, src, free, full) => { const f = (free[it.url] || {}).f; return full(src) || src.pay === 'free' || (src.pay === 'paid' ? f === 'yes' : f !== 'no'); };
+// The articles whose label is worth reading: the newest few per publication that aren't known yet.
+export function toCheck(items, byId, free, full, max = 150) {
+  const n = {}, out = [];
+  for (const it of items) {
+    const s = byId.get(it.source); if (!s || s.pay === 'free' || full(s)) continue;
+    n[s.id] = (n[s.id] || 0) + 1;
+    if (n[s.id] <= (s.pay === 'paid' ? 10 : 5) && !free[it.url]) out.push(it.url);
+  }
+  return out.slice(0, max);
 }
 
 // Notes that these were shown today. After three days on the list unopened, an article goes.

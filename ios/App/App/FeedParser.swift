@@ -59,6 +59,58 @@ final class FeedParser: NSObject, XMLParserDelegate {
         }
     }
 
+    /// The feed a web page points to, for sites that moved theirs.
+    static func feedLink(_ html: String, base: URL) -> URL? {
+        for tag in matches("<link\\b[^>]*>", html) where tag.range(of: "application/(rss|atom)\\+xml", options: [.regularExpression, .caseInsensitive]) != nil && !tag.lowercased().contains("comments") {
+            if let href = attribute("href", tag), let u = URL(string: plain(href, max: 500), relativeTo: base)?.absoluteURL, u.scheme == "https" { return u }
+        }
+        return nil
+    }
+
+    /// The articles a section page links to, for sites without a feed: links under `prefix` whose
+    /// text reads like a headline. The page's order stands in for the date.
+    static func links(_ html: String, base: URL, prefix: String, limit: Int = 25) -> [Item] {
+        var out: [Item] = [], at: [String: Int] = [:]
+        for a in matches("<a\\b[^>]*href[^>]*>.*?</a>", html) {
+            guard let close = a.firstIndex(of: ">"), let href = attribute("href", String(a[...close])),
+                  let u = URL(string: plain(href, max: 500), relativeTo: base)?.absoluteURL,
+                  u.scheme == "https", u.host == base.host, u.path.hasPrefix(prefix), u.path.count > prefix.count + 8 else { continue }
+            let key = u.path, title = plain(String(a[a.index(after: close)...]), max: 200)
+            guard title.count >= 24, title.count <= 180, title.split(separator: " ").count >= 4 else { continue }
+            if at[key] != nil { continue }
+            at[key] = out.count
+            out.append(Item(title: title, url: u.absoluteString, summary: "", time: 0))
+            if out.count >= limit { break }
+        }
+        return out
+    }
+
+    /// Whether an article is free to read, from the labels publishers put on it (schema.org
+    /// isAccessibleForFree and article:content_tier): true, false, or nil when it doesn't say.
+    static func isFree(_ html: String) -> Bool? {
+        let labels = matches("\"isAccessibleForFree\"\\s*:\\s*\"?[A-Za-z]+", html).map { $0.lowercased() }
+        let tier = matches("<meta\\b[^>]*article:content_tier[^>]*>", html).first.flatMap { attribute("content", $0)?.lowercased() }
+        if labels.contains(where: { $0.hasSuffix("false") }) || tier == "locked" { return false }
+        if labels.contains(where: { $0.hasSuffix("true") }) || tier == "free" { return true }
+        return nil
+    }
+
+    /// Words in the page's paragraphs: enough to tell a whole article from its opening.
+    static func words(_ html: String) -> Int {
+        matches("<p\\b[^>]*>.*?</p>", html).reduce(0) { $0 + plain($1, max: 20000).split(separator: " ").count }
+    }
+
+    private static func matches(_ pattern: String, _ s: String) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return [] }
+        return re.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { Range($0.range, in: s).map { String(s[$0]) } }
+    }
+    private static func attribute(_ name: String, _ tag: String) -> String? {
+        guard let re = try? NSRegularExpression(pattern: "\\b\(name)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", options: [.caseInsensitive]),
+              let m = re.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)) else { return nil }
+        for i in 1...2 { if let r = Range(m.range(at: i), in: tag) { return String(tag[r]) } }
+        return nil
+    }
+
     /// Text without tags or entities. Feeds often escape twice, so entities are decoded twice.
     static func plain(_ s: String, max: Int) -> String {
         var t = entities(s)

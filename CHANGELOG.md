@@ -5,7 +5,9 @@
 **Discover (first version, iPhone)**
 - Top picks matched to what you read, each saying why it's there, then a few articles per topic. Open a topic to see it all, by best match, newest or publication.
 - Setup is two steps: topics, then any subscriptions. Nothing is fetched until then. Tap an article to add and open it; ⋯ has Add for later, Not for me and Hide.
-- Sources has 62 publications, grouped by topic, with search, sign-ins and anything not working.
+- Publications in a topic start closed, so you pick one and open it.
+- Free articles from subscription papers: on Wi-Fi the phone reads the label publishers put on each article and shows the free ones.
+- Sources has 125 publications, grouped by topic, with search, sign-ins and anything not working.
 - The phone reads the publications' public headline feeds itself and does the matching itself.
 - Sign in to a publication you subscribe to, once, and its articles are added in full. Or browse the site in the app and tap Add to readings.
 

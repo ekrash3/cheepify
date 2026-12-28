@@ -32,26 +32,31 @@ assert.equal(await page.textContent(`${D} h3`), 'Top picks'); assert.equal(await
 assert.match(await page.textContent(`${D} li.r .why`), /Because you read What Is Strategy/); assert.match(await page.textContent(`${D} li.r .t`), /cost strategy/);
 assert.equal(await page.textContent(`${D} .dsec h3`), 'Business'); assert.ok(await count('.dsec') >= 7);
 assert.equal(await page.$eval(`${D} .dsec`, e => e.nextElementSibling.children.length), 3);
-assert.ok(!/New York Times|Bloomberg/.test(await text()), "subscriptions that aren't picked stay out");
+// Subscriptions they don't have: only the articles the publisher labels free, once checked.
+const paidShown = () => page.evaluate(() => { const s = JSON.parse(localStorage.getItem('cheepify-discover')); return [...s.list, ...s.pool].filter(x => x.pay === 'paid' && x.source !== 'economist').map(x => (s.free[x.url] || {}).f); });
+await page.waitForFunction(() => !/Finding more/.test(document.querySelector('#discover').textContent));
+const ps = await paidShown(); assert.ok(ps.length > 5 && ps.every(f => f === 'yes'), `${ps.length} free articles from subscriptions`);
 const n0 = await count('li.r'); await page.click('[data-dallp]'); assert.equal(await count('li.r'), n0 + 5); await page.click('[data-dallp]');
 await page.evaluate(() => scrollTo(0, 900)); await snap('4-sections');
 assert.ok(await page.$eval('.dnav', e => e.getBoundingClientRect().top <= 1 && e.getBoundingClientRect().bottom > 30), 'topics stay in reach');
 // A topic, sorted three ways.
-await page.click('.dnav [data-dt=science]'); assert.equal(await count('.dsec'), 0); assert.ok(await count('li.r') > 8); await snap('5-topic');
+await page.click('.dnav [data-dt=science]'); assert.equal(await count('.dsec'), 0); assert.equal(await count('li.r'), 0, 'publications start closed');
+const pubs = await page.$$eval('.pub', x => x.map(e => e.textContent)); assert.ok(pubs.length > 12 && pubs.join() === pubs.slice().sort((a, b) => a.replace(/^The /, '').localeCompare(b.replace(/^The /, ''))).join(), pubs.join()); await snap('5-topic');
+await page.click('[data-dpub]'); assert.ok(await count('li.r') >= 1); await snap('6-publication-open');
 const times = () => page.evaluate(() => { const s = JSON.parse(localStorage.getItem('cheepify-discover')), m = new Map([...s.list, ...s.pool].map(x => [x.url, x])); return [...document.querySelectorAll('#discover li.r .open')].map(b => m.get(b.dataset.dgo).time); });
 await page.click('[data-dsort=new]'); const t = await times(); assert.deepEqual(t, t.slice().sort((a, b) => b - a));
-await page.click('[data-dsort=pub]'); const pubs = await page.$$eval('.pub', x => x.map(e => e.textContent)); assert.ok(pubs.length > 4 && pubs.join() === pubs.slice().sort().join(), pubs.join()); await snap('6-by-publication');
+await page.click('[data-dsort=best]'); assert.ok(await count('li.r') > 20); await snap('7-best'); await page.click('[data-dsort=pub]'); assert.ok(await count('li.r') >= 1, 'an opened publication stays open');
 // Row actions.
 const first = await page.textContent(`${D} li.r .t`);
-await page.click(`${D} li.r .more`); await snap('7-actions'); await page.click('[data-dno]'); assert.ok(!(await text()).includes(first));
-await page.click(`${D} li.r .more`); const hid = pubs[0]; await page.click('[data-dhide]'); await has(/is off/); assert.ok(!(await page.$$eval('.pub', x => x.map(e => e.textContent))).includes(hid));
+await page.click(`${D} li.r .more`); await snap('7b-actions'); await page.click('[data-dno]'); assert.ok(!(await text()).includes(first));
+await page.click(`${D} li.r .more`); const hid = (await page.$$eval('.dgrp', x => x.find(e => e.querySelector('li.r')).querySelector('.pub').textContent)); await page.click('[data-dhide]'); await has(/is off/); await page.click('[data-dpub]'); assert.ok(!(await page.$$eval('.pub', x => x.map(e => e.textContent))).includes(hid));
 await page.click(`${D} li.r .more`); await page.click('[data-dlater]'); await has(/Added to your readings/); assert.ok(!(await seen('#reader')));
 // Sources: groups closed, search, sign-ins, not working.
-await page.click('[data-dpick]'); assert.equal(await count('.srow'), 0); assert.equal(await count('[data-dgrp]'), 9); await snap('8-sources');
+await page.click('[data-dpick]'); assert.equal(await count('.srow'), 0); assert.equal(await count('[data-dgrp]'), 10); await snap('8-sources');
 await page.click('[data-dgrp=business]'); assert.ok(await count('.srow') >= 6); await snap('9-group');
 await page.fill('#dfind', 'quanta'); assert.equal(await count('.srow'), 1); await page.fill('#dfind', '');
 await page.click('[data-dshow=bad]'); assert.match(await text(), /History Today.*answered 403/s);
-await page.click('[data-dshow=sub]'); assert.ok(await page.$('[data-din=economist]')); assert.ok(!/BBC/.test(await page.textContent('#dsl'))); await snap('10-signins');
+await page.click('[data-dshow=sub]'); assert.ok(await page.$('[data-din=economist]')); assert.match(await page.textContent('#dsl'), /Free articles only/); assert.ok(!/BBC/.test(await page.textContent('#dsl'))); await snap('10-signins');
 const s0 = await scans(); await page.click('[data-dback]'); assert.equal(await scans(), s0, 'no change, no new scan');
 // HBR sends only the start: sign in, and the same article is added.
 await page.click('.dnav [data-dt=""]'); await page.evaluate(() => { __t.cut = true; }); await page.click(`${D} li.r .open`); await has(/only sent the start/); await snap('11-short');

@@ -19,45 +19,95 @@ extension CheepifySpeech {
     private static let meaning = DispatchQueue(label: "cheepify.meaning", qos: .userInitiated)
     private static let vectors: NSCache<NSString, NSArray> = { let c = NSCache<NSString, NSArray>(); c.countLimit = 3000; return c }()
 
-    /// { urls } -> { feeds: [{ url, items: [{ title, url, summary, time }], error }], ms }, in order.
+    /// { feeds: [{ urls, links? }] } -> { feeds: [{ url, items: [{ title, url, summary, time }], error }], ms, debug },
+    /// in order. Each feed's addresses are tried until one has articles; `links` reads a page's own links.
     @objc func scanFeeds(_ call: CAPPluginCall) {
-        let urls = (call.getArray("urls") ?? []).compactMap { $0 as? String }
+        let feeds: [(urls: [String], links: String)] = (call.getArray("feeds") ?? []).compactMap { $0 as? [String: Any] }.map { ($0["urls"] as? [String] ?? [], $0["links"] as? String ?? "") }
         let started = Date()
         Task.detached(priority: .userInitiated) {
-            var out = [[String: Any]](repeating: [:], count: urls.count)
-            await withTaskGroup(of: (Int, [FeedParser.Item], String).self) { group in
-                var next = 0
-                func add() {
-                    guard next < urls.count else { return }
-                    let i = next; next += 1
-                    group.addTask { let (items, error) = await Self.readFeed(urls[i]); return (i, items, error) }
-                }
-                for _ in 0..<8 { add() }
-                for await (i, items, error) in group {
-                    out[i] = ["url": urls[i], "error": error, "items": items.map { ["title": $0.title, "url": $0.url, "summary": $0.summary, "time": $0.time] as [String: Any] }]
-                    add()
-                }
+            let got = await Self.gather(feeds.count) { i in await Self.readFeed(feeds[i].urls, links: feeds[i].links) }
+            let out: [[String: Any]] = got.enumerated().map { i, r in
+                ["url": feeds[i].urls.first ?? "", "error": r.1, "items": r.0.map { ["title": $0.title, "url": $0.url, "summary": $0.summary, "time": $0.time] as [String: Any] }]
             }
-            call.resolve(["feeds": out, "ms": Int(Date().timeIntervalSince(started) * 1000)])
+            var debug = false
+            #if DEBUG
+            debug = true
+            #endif
+            call.resolve(["feeds": out, "ms": Int(Date().timeIntervalSince(started) * 1000), "debug": debug])
         }
     }
 
-    private static func readFeed(_ s: String) async -> ([FeedParser.Item], String) {
-        guard let url = URL(string: s), url.scheme == "https" else { return ([], "bad address") }
+    /// { urls } -> { pages: [{ free: "yes" | "no" | "", words }], ms }, in order: whether the publisher
+    /// labels each article as free. Wi-Fi only, since it loads each page once.
+    @objc func checkFree(_ call: CAPPluginCall) {
+        let urls = (call.getArray("urls") ?? []).compactMap { $0 as? String }
+        let started = Date()
+        Task.detached(priority: .utility) {
+            let out: [[String: Any]] = await Self.gather(urls.count) { i -> (String, Int, Int) in
+                guard let u = URL(string: urls[i]), let (html, code) = await Self.page(u, wifi: true) else { return ("", 0, 0) }
+                guard code == 200 else { return ("", 0, code) }
+                let free = FeedParser.isFree(html)
+                return (free == nil ? "" : free! ? "yes" : "no", free == false ? 0 : FeedParser.words(html), code)
+            }.map { ["free": $0.0, "words": $0.1, "code": $0.2] }
+            call.resolve(["pages": out, "ms": Int(Date().timeIntervalSince(started) * 1000)])
+        }
+    }
+
+    /// Runs `work` for 0..<count, eight at a time, and returns the results in order.
+    private static func gather<T: Sendable>(_ count: Int, _ work: @escaping @Sendable (Int) async -> T) async -> [T] {
+        var out = [T?](repeating: nil, count: count)
+        await withTaskGroup(of: (Int, T).self) { group in
+            var next = 0
+            while next < min(8, count) { let i = next; next += 1; group.addTask { (i, await work(i)) } }
+            for await (i, r) in group {
+                out[i] = r
+                if next < count { let j = next; next += 1; group.addTask { (j, await work(j)) } }
+            }
+        }
+        return out.compactMap { $0 }
+    }
+
+    private static func request(_ url: URL, _ accept: String, _ what: String) -> URLRequest {
         var req = URLRequest(url: url)
         let info = Bundle.main.infoDictionary
-        req.setValue("\(info?["CFBundleDisplayName"] as? String ?? "Reader")/\(info?["CFBundleShortVersionString"] as? String ?? "1") (iPhone; feed reader)", forHTTPHeaderField: "User-Agent")
-        req.setValue("application/rss+xml,application/atom+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
-        do {
-            let (data, resp) = try await feedSession.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            guard code == 200 else { return ([], "answered \(code)") }
-            guard data.count < 8 << 20 else { return ([], "too big") }
-            let items = FeedParser.parse(data)
-            return (items, items.isEmpty ? "no articles" : "")
-        } catch {
-            return ([], (error as? URLError)?.code == .timedOut ? "timed out" : "couldn't connect")
+        req.setValue("\(info?["CFBundleDisplayName"] as? String ?? "Reader")/\(info?["CFBundleShortVersionString"] as? String ?? "1") (iPhone; \(what))", forHTTPHeaderField: "User-Agent")
+        req.setValue(accept, forHTTPHeaderField: "Accept")
+        return req
+    }
+
+    private static func page(_ url: URL, wifi: Bool) async -> (String, Int)? {
+        guard url.scheme == "https" else { return nil }
+        var req = request(url, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8", "user-requested page")
+        req.allowsExpensiveNetworkAccess = !wifi
+        req.allowsConstrainedNetworkAccess = !wifi
+        guard let (data, resp) = try? await feedSession.data(for: req), data.count < 8 << 20 else { return nil }
+        return (String(decoding: data, as: UTF8.self), (resp as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    private static func readFeed(_ urls: [String], links: String) async -> ([FeedParser.Item], String) {
+        var why = "bad address"
+        for s in urls {
+            guard let url = URL(string: s), url.scheme == "https" else { continue }
+            do {
+                let (data, resp) = try await feedSession.data(for: request(url, "application/rss+xml,application/atom+xml,application/xml;q=0.9,*/*;q=0.8", "feed reader"))
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard code == 200 else { why = "answered \(code)"; continue }
+                guard data.count < 8 << 20 else { why = "too big"; continue }
+                var items = links.isEmpty ? FeedParser.parse(data) : []
+                if items.isEmpty {
+                    let html = String(decoding: data, as: UTF8.self), base = resp.url ?? url
+                    if !links.isEmpty { items = FeedParser.links(html, base: base, prefix: links) }
+                    else if let moved = FeedParser.feedLink(html, base: base), moved != url,
+                            let (d, r) = try? await feedSession.data(for: request(moved, "application/rss+xml,application/xml;q=0.9,*/*;q=0.8", "feed reader")),
+                            (r as? HTTPURLResponse)?.statusCode == 200 { items = FeedParser.parse(d) }
+                }
+                if !items.isEmpty { return (items, "") }
+                why = "no articles"
+            } catch {
+                why = (error as? URLError)?.code == .timedOut ? "timed out" : "couldn't connect"
+            }
         }
+        return ([], why)
     }
 
     /// { items: [text], likes: [text] } -> { matches: [{ i, c }], ms }: for each item, the closest
