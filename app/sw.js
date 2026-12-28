@@ -1,5 +1,5 @@
 // Offline support for the installed web app. Bump VERSION when files change.
-const VERSION = 'cheepify-v39';
+const VERSION = 'cheepify-v40';
 const FILES = [
   './', 'index.html', 'privacy.html', 'credits.html', 'styles.css', 'manifest.webmanifest',
   'js/main.js', 'js/text.js', 'js/summary.js', 'js/discover.js', 'js/discover-ui.js', 'data/sources.json', 'js/importers.js', 'js/pdf-layout.js', 'js/pdf-blocks.js', 'js/ocr-fix.js', 'data/words.bin', 'js/speak.js', 'js/store.js', 'js/library.js', 'js/library-fs.js', 'js/notebook.js', 'js/locked.js', 'js/sample.js', 'js/speech.js', 'js/kokoro-worker.js', 'js/voice-mix.js', 'js/mix-worker.js',

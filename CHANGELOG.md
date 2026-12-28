@@ -3,8 +3,14 @@
 ## 1.4.0 (unreleased)
 
 **For you (first version, iPhone)**
-- Ten articles picked to match what you read, from 62 publications, each saying why it's there. Tap one to add and open it, or × to pass. Off until you turn it on.
-- The phone reads the publications' public headline feeds itself and does the matching itself. Articles that need a subscription aren't played yet.
+- Ten articles picked to match what you read, from 62 publications, each saying why it's there. Tap one to add and open it, or × to pass. You choose topics and publications first; nothing is fetched until then.
+- The phone reads the publications' public headline feeds itself and does the matching itself.
+- Sign in to a publication you subscribe to, once, and its articles are added in full. Or browse the site in the app and tap Add to readings.
+
+**Feels like an iPhone app**
+- A tab bar: Readings, For you, Notebook, Settings.
+- Haptics for tabs, playback, choices, dragging, and things finished or gone wrong.
+- Buttons answer a press, and the reader and sheets slide in.
 
 **Summaries**
 - iPhone with Apple Intelligence (iOS 26 and later): **Summary** under a reading's title makes a 5, 10 or 20 minute version, talked through by two voices. Apple's model writes it on the phone, so it's free and nothing is uploaded. It's saved as its own reading, so Contents, the sleep timer, locked playback and audio export all work.

@@ -63,7 +63,7 @@ export function candidates(items, state, now, perFeed = 15) {
 }
 
 // closeness: per item { i: index into likes, c: cosine } from the phone, or null without it.
-export function pick(items, likes, { closeness = null, sources, topics = {}, state = {}, readings = [], count = 10, wild = 2 } = {}) {
+export function pick(items, likes, { closeness = null, sources, topics = {}, state = {}, readings = [], count = 10, wild = 2, wants = () => true } = {}) {
   if (!items.length) return [];
   const itemTerms = items.map(it => terms(it.title + ' ' + (it.summary || ''))), titleTerms = items.map(it => terms(it.title));
   const likeTerms = likes.map(l => terms(l.text));
@@ -87,7 +87,7 @@ export function pick(items, likes, { closeness = null, sources, topics = {}, sta
     // The reason names a reading only when the match is plain: shared words, or among the closest few.
     const why = shared >= 2 ? wi : close && pct(close[n].c) > 0.97 && likes[close[n].i] ? close[n].i : -1;
     const fresh = Math.exp(-it.age / 6);
-    return { ...it, fit, why, terms: titleTerms[n], score: fit + 0.22 * fresh + 0.2 * (lean.get(it.source) || 0) + ((it.summary || '').length > 80 ? 0.03 : 0) };
+    return { ...it, fit, why, terms: titleTerms[n], score: fit + (wants(it.topic) ? 0 : -0.3) + ((src.get(it.source) || {}).pay === 'paid' ? 0.08 : 0) + 0.22 * fresh + 0.2 * (lean.get(it.source) || 0) + ((it.summary || '').length > 80 ? 0.03 : 0) };
   }).sort((a, b) => b.score - a.score);
   const out = [], per = {}, per2 = {}, whys = {};
   const take = (it, reason, srcCap, topicCap) => {

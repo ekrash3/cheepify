@@ -39,6 +39,10 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         CAPPluginMethod(name: "takeInbox", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scanFeeds", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeness", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "haptic", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openSite", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "loadSignedIn", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "forgetSite", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setOpen", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "libInfo", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "libChoose", returnType: CAPPluginReturnPromise),
@@ -49,6 +53,8 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         CAPPluginMethod(name: "libRemove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "libMove", returnType: CAPPluginReturnPromise),
     ]
+
+    private var shareObserver: NSObjectProtocol?
 
     // Queue
     private var sentences: [String] = []
@@ -698,7 +704,8 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
         let voiceId = call.getString("voiceId") ?? ""
         let r = Float(call.getDouble("rate") ?? 1)
         let name = Self.safeName(call.getString("title") ?? title)
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
             let end = min(call.getInt("end") ?? self.sentences.count, self.sentences.count)
             guard start < end else { call.reject("Nothing to export."); return }
             let list = Array(self.sentences[start..<end])
@@ -756,10 +763,10 @@ public class CheepifySpeech: CAPPlugin, CAPBridgedPlugin, AVSpeechSynthesizerDel
 
     /// The share sheet for a finished export, once Cheepify is back on screen.
     private func shareWhenActive(_ url: URL) {
-        var o: NSObjectProtocol?
-        o = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            if let o = o { NotificationCenter.default.removeObserver(o) }
-            self?.share(url)
+        shareObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self else { return }
+            if let o = self.shareObserver { NotificationCenter.default.removeObserver(o); self.shareObserver = nil }
+            self.share(url)
         }
     }
 

@@ -25,6 +25,8 @@ const IDLE_NOTE = NATIVE ? 'Keeps reading when you lock your phone.'
   : TOUCH ? 'Phones pause live speech when locked. To listen with the screen off, use Locked listening (the headphones button).'
   : 'Keep this tab open while listening.';
 if (NATIVE) document.documentElement.classList.add('native');
+// A small tap you can feel. Safari has no vibration, so the iPhone app does it natively.
+const buzz = (style = 'light') => { if (nat) nat.plugin.haptic({ style }).catch(() => {}); else if (navigator.vibrate) navigator.vibrate(10); };
 
 // ---------- prefs ----------
 const PKEY = 'cheepify.prefs';
@@ -250,7 +252,7 @@ async function submitFolder() {
     el.classList.add('dragging');
     drag = { el, kind, ghost, dy: y - rect.top, id: kind === 'reading' ? el.dataset.r : el.dataset.fold, target: null };
     dragging = true;
-    if (navigator.vibrate) navigator.vibrate(10);
+    buzz('medium');
   }
   function move(x, y) {
     if (hold && Math.hypot(x - hold.x, y - hold.y) > 10) { clearTimeout(hold.t); hold = null; }
@@ -263,6 +265,7 @@ async function submitFolder() {
       const fold = under && under.closest('#lib li.fold');
       drag.target = fold ? fold.dataset.fold : null;
       if (fold) fold.classList.add('drop');
+      if (nat && drag.target !== drag.felt) { drag.felt = drag.target; if (fold) buzz('selection'); }
     } else {
       const folds = [...L.querySelectorAll('li.fold')].filter(f => f.dataset.fold && f !== drag.el);
       let idx = folds.length;
@@ -280,6 +283,7 @@ async function submitFolder() {
     if (!drag) return;
     const d = drag; drag = null; suppress = Date.now();
     d.ghost.remove(); d.el.classList.remove('dragging'); clearMarks();
+    if (d.target != null) buzz('light');
     try {
       if (d.kind === 'reading' && d.target != null) {
         const cur = lib.find(x => x.id === d.id), to = d.target;
@@ -579,6 +583,7 @@ function showReader() {
 // Back to the library. The reading stays loaded (and keeps playing); the mini player shows it.
 function showLibrary(quiet) {
   readerOn = false;
+  if (tab === 'notes') setTab('library', true);
   $('reader').hidden = true; $('player').hidden = true; $('home').hidden = false;
   $('reader').style.transform = '';
   if (!$('tocsheet').hidden) $('tocsheet').hidden = true;
@@ -594,6 +599,22 @@ function closeDoc() {
   if (readerOn) { readerOn = false; $('reader').hidden = true; $('player').hidden = true; $('home').hidden = false; }
   updateMini();
 }
+// The iPhone app's tab bar. The tabs share one home screen; CSS shows the part that's open.
+let tab = 'library';
+const tabTop = {};
+function setTab(t, quiet) {
+  if (!NATIVE) return;
+  const same = t === tab;
+  if (!same && !readerOn) tabTop[tab] = scrollY;
+  tab = t;
+  $('tabbar').querySelectorAll('button').forEach(b => { if (b.dataset.tab === t) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  if (t !== 'notes') { $('home').dataset.tab = t; setOpen = t === 'settings'; renderPanels(); }
+  if (quiet) return;
+  if (t === 'notes') { openNotebook(); return; }
+  $('nb').hidden = true; $('home').hidden = false; updateMini();
+  scrollTo({ top: same ? 0 : tabTop[t] || 0, behavior: same ? 'smooth' : 'auto' });
+}
+$('tabbar').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
 let shownChap;
 function showChapter() {
   const { chapter, current } = outlineAt(outline, cur);
@@ -605,6 +626,7 @@ function showChapter() {
 function updateMini() {
   const m = $('mini');
   m.hidden = !doc || readerOn;
+  $('tabbar').hidden = !NATIVE || readerOn;
   if (m.hidden) return;
   const { chapter, current } = outlineAt(outline, cur);
   $('mtitle').textContent = doc.title;
@@ -1656,6 +1678,7 @@ function wordAt(x, y) {
 }
 let pmWord = '';
 function openMenu(i, x, y) {
+  if (nat) buzz('medium');
   if (!doc) return;
   pmAt = i;
   const like = likeSentences(S, i).length;
@@ -1763,7 +1786,7 @@ async function openNotebook() {
   $('home').hidden = true; $('reader').hidden = true; $('player').hidden = true; $('nb').hidden = false;
   readerOn = false; updateMini(); window.scrollTo(0, 0);
   await renderNotebook();
-  $('nbq').focus({ preventScroll: true });
+  if (!NATIVE) $('nbq').focus({ preventScroll: true });   // on the phone it would raise the keyboard
 }
 function closeNotebook() { $('nb').hidden = true; nbEdit = null; showLibrary(true); }
 const nbFilter = () => { const v = $('nbf').value; return v === '\u0001' ? null : v; };
@@ -1785,7 +1808,7 @@ async function renderNotebook() {
   const total = groups.reduce((a, g) => a + g.readings.reduce((b, r) => b + r.notes.length, 0), 0);
   $('nbcount').textContent = !nbAll.length ? '' : q ? `${total} note${total === 1 ? '' : 's'} match "${q}".` : `${total} note${total === 1 ? '' : 's'}.`;
   $('nbexp').hidden = !total;
-  if (!nbAll.length) { $('nblist').innerHTML = '<p class="empty">No notes yet. In a reading, press and hold a sentence (or right-click it) and choose Add a note, or press N.</p>'; return; }
+  if (!nbAll.length) { $('nblist').innerHTML = `<p class="empty">No notes yet. In a reading, press and hold a sentence${NATIVE ? '' : ' (or right-click it)'} and choose Add a note${NATIVE ? '' : ', or press N'}.</p>`; return; }
   if (!groups.length) { $('nblist').innerHTML = '<p class="empty">No notes match.</p>'; return; }
   $('nblist').innerHTML = groups.map(g => `<section class="nbfold"><h3>${esc(g.label)}<button class="x" data-nbx="f" data-f="${esc(g.folder)}" aria-label="Export ${esc(g.label)} notes as Markdown">Export</button></h3>`
     + g.readings.map(({ reading: r, notes: ns }) => `<div class="nbread"><h4><button class="lnk" data-nbo="${esc(r.id)}">${esc(r.title)}</button><span class="c">${ns.length} note${ns.length === 1 ? '' : 's'}</span><button class="x" data-nbx="r" data-r="${esc(r.id)}" aria-label="Export notes from ${esc(r.title)} as Markdown">Export</button></h4><ul class="nblist">`
@@ -2148,19 +2171,27 @@ async function importUrl(url, title) {
   const r = await readPage(page.html, page.url || url, cleanup(), title);
   await addReading(r.title, r.paras, 'link', page.url || url);
 }
-// For you (iPhone): the article is fetched as a stranger would see it, so a paywalled page comes
-// back as a few paragraphs. Those are not added; 'short' tells the list to say so.
+// For you (iPhone): gets the article, with the person's own sign-in for sites they signed in to.
+// 'short' means the site sent only the opening paragraphs; those are not added.
+async function addArticle(it, page) {
+  if (page.path) return importNativeFile(page.path, page.name, it.title);
+  const r = await readPage(page.html, page.url || it.url, cleanup(), it.title);
+  const words = (r.paras || []).flat().join(' ').split(/\s+/).filter(Boolean).length;
+  if (words < (it.pay === 'free' || it.shown ? 80 : 350)) return 'short';
+  return addReading(it.title || r.title, r.paras, 'link', it.url || page.url);
+}
 const discover = nat ? await createDiscover({
-  plugin: nat.plugin, box: $('foryou'), esc, readings: () => store.listReadings(),
-  add: async it => {
-    const page = await nat.plugin.fetchPage({ url: it.url });
-    if (page.path) return importNativeFile(page.path, page.name, it.title);
-    const r = await readPage(page.html, page.url || it.url, cleanup(), it.title);
-    const words = (r.paras || []).flat().join(' ').split(/\s+/).length;
-    if (words < (it.pay === 'free' ? 80 : 350)) return 'short';
-    return addReading(r.title, r.paras, 'link', it.url);
-  },
+  plugin: nat.plugin, box: $('foryou'), esc, buzz, readings: () => store.listReadings(),
+  add: async (it, signedIn) => addArticle(it, await (signedIn ? nat.plugin.loadSignedIn({ url: it.url }) : nat.plugin.fetchPage({ url: it.url }))),
+  addPage: (it, page) => addArticle({ ...it, shown: true }, page),
 }).catch(e => { console.error(e); return null; }) : null;
+if (nat) {
+  setTab('library', true); updateMini();
+  // Taps you can feel, kept to moments that mean something: choices, play, and things done.
+  const FEEL = [['.tabbar button,.caret,.chip,[data-min],[data-at],#smaller,#bigger,#mback,#mfwd', 'selection'], ['#play,#mpp', 'medium'], ['[data-done]', 'success'], ['.x.warn', 'warning'], ['.pill,[data-dgo],[data-dno],.open,.more', 'light']];
+  document.addEventListener('click', e => { const hit = !e.target.closest(':disabled') && FEEL.find(([q]) => e.target.closest(q)); if (hit) buzz(hit[1]); }, true);
+  document.addEventListener('change', e => { if (e.target.matches('input[type=checkbox],input[type=radio],select,.seek')) buzz('selection'); }, true);
+}
 if (nat) {
   if (discover) discover.wake();
   // Launch: shared items win (the newest opens); otherwise reopen where you were.
@@ -2343,7 +2374,7 @@ startLibrary();
     if (dy < 0 || !atTop()) { y0 = null; dy = 0; hide(); return; }   // scrolling, not pulling
     if (dy <= 8) { hide(); return; }
     const now = dy > ARM;
-    if (now !== armed && navigator.vibrate) navigator.vibrate(8);
+    if (now !== armed) buzz('light');
     armed = now;
     P.textContent = armed ? 'Release to sync' : 'Pull to sync';
     place(dy, true);
@@ -2357,7 +2388,7 @@ startLibrary();
       if (nat) { const n = await importInbox(); if (!n) await resync(); }
       if (library) await syncLibrary(true); else await refresh();
     } finally {
-      P.textContent = library ? 'Synced' : 'Up to date';
+      P.textContent = library ? 'Synced' : 'Up to date'; buzz('success');
       setTimeout(() => { hide(); busy = false; }, 800);
     }
   });
