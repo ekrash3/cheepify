@@ -112,16 +112,35 @@ export function plan(items, likes, { closeness = null, sources, topics = {}, sta
   // Wildcards sit inside the list, not at the bottom where nobody looks.
   const wilds = out.filter(o => o.reason === 'Something different'), rest = out.filter(o => o.reason !== 'Something different');
   wilds.forEach((w, i) => rest.splice(Math.min(rest.length, 3 + i * 4), 0, w));
-  const dress = ({ terms: _t, fit: _f, why: _w, summary: _s, age: _a, ...o }) => ({ ...o, score: Math.round(o.score * 1000) / 1000, name: (src.get(o.source) || {}).name || '', pay: (src.get(o.source) || {}).pay || 'free' });
-  // The pool: up to 120 a topic, at most 8 from one publication, each story once.
+  const dress = ({ terms: _t, fit: _f, why: _w, summary, age: _a, ...o }) => ({ ...o, sum: (summary || '').slice(0, 160), score: Math.round(o.score * 1000) / 1000, name: (src.get(o.source) || {}).name || '', pay: (src.get(o.source) || {}).pay || 'free' });
+  // The pool: up to 200 a topic, at most 15 from one publication, each story once.
   const pool = [], byTopic = {}, bySource = {}, taken = new Set(rest.map(o => o.url));
   for (const it of scored) {
     const t = byTopic[it.topic] ||= [], k = it.topic + '|' + it.source;
-    if (taken.has(it.url) || t.length >= 120 || (bySource[k] || 0) >= 8) continue;
+    if (taken.has(it.url) || t.length >= 200 || (bySource[k] || 0) >= 15) continue;
     if (t.some(o => jaccard(o.terms, it.terms) > 0.45) || rest.some(o => jaccard(o.terms, it.terms) > 0.45)) continue;
     bySource[k] = (bySource[k] || 0) + 1; t.push(it); pool.push(it);
   }
   return { picks: rest.map(dress), pool: pool.map(dress) };
+}
+
+// Search as you type: every word must start a word in the headline, summary, publication or topic.
+// Headline matches come first. When no article has every word, `close` marks the nearest ones.
+const plainWords = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]+/g) || [];
+export function search(items, query, topics = {}, max = 60) {
+  const all = plainWords(query), some = all.filter(w => w.length > 1 && !STOP.has(w)), q = some.length ? some : all.filter(w => w.length > 1);
+  if (!q.length) return { hits: [], close: false };
+  // Short words match whole (AI isn't air); longer ones match from the start, in any number or tense.
+  const has = (words, w) => { const s = w.length > 4 ? stem(w) : w; return words.some(x => (w.length < 4 ? x === w || x === w + 's' : x.startsWith(s))); };
+  const found = [];
+  for (const it of items) {
+    const title = plainWords(it.title), rest = plainWords(`${it.sum || ''} ${it.name} ${topics[it.topic] || ''}`);
+    let n = 0, inTitle = 0;
+    for (const w of q) { const t = has(title, w); if (t) inTitle++; if (t || has(rest, w)) n++; }
+    if (n) found.push({ it, n, rank: inTitle * 2 + (it.score || 0) });
+  }
+  const best = Math.max(0, ...found.map(f => f.n));
+  return { hits: found.filter(f => f.n === best).sort((a, b) => b.rank - a.rank).slice(0, max).map(f => f.it), close: best > 0 && best < q.length };
 }
 
 // Which articles can be played. A subscription the person hasn't signed in to still has free

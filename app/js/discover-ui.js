@@ -1,6 +1,6 @@
 // The Discover tab (iPhone app). Top picks, then a few articles per topic; a topic opens in full,
 // sorted by match, newest or publication. The ranking itself is discover.js.
-import { candidates, likesFrom, plan, markShown, markOut, cleanUrl, playable, toCheck, mostlyLocked } from './discover.js';
+import { candidates, likesFrom, plan, markShown, markOut, cleanUrl, playable, toCheck, mostlyLocked, search } from './discover.js';
 
 const KEY = 'cheepify-discover', STALE = 4 * 36e5;
 export async function createDiscover({ plugin, box, readings, add, addPage, esc, buzz = () => {} }) {
@@ -9,7 +9,7 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
   let st = {}; try { st = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* start fresh */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch { /* the list still shows */ } };
   let busy = false, freeing = false, view = st.ready ? 'list' : 'setup1', note = '', bad = false, adding = '', stuck = null;
-  let topic = '', sort = 'pub', allPicks = false, more = '';                       // the list
+  let q = '', topic = '', sort = 'pub', allPicks = false, more = '';                       // the list
   let find = '', show = 'all', changed = false; const open = new Set();             // the sources
   const openPub = new Set();                                                        // publications opened in a topic
   // Everything starts on. A subscription the person doesn't have shows only its free articles.
@@ -34,7 +34,16 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
   };
   const ul = (list, o) => `<ul class="lib">${list.map(it => row(it, o)).join('')}</ul>`;
   const inTopic = t => every().filter(it => it.topic === t).sort((a, b) => b.score - a.score);
-  function listView() {
+  function results() {
+    const { hits, close } = search(every(), q, topics);
+    return (note ? `<p class="note${bad ? ' err' : ''}" role="status">${note}</p>` : '') + `<p class="dmeta" role="status">${hits.length ? close ? 'Nothing has every word. Closest matches:' : `${hits.length}${hits.length === 60 ? '+' : ''} article${hits.length === 1 ? '' : 's'}` : ''}</p>`
+      + (hits.length ? ul(hits) : `<p class="empty">No recent articles on "${esc(q.trim())}". Try a broader word.</p>`);
+  }
+  const listView = () => `<div class="libhead"><h2>Discover</h2><button class="ghost sm" data-dpick="1">Sources</button></div>`
+    + `<input class="field dfind" id="dq" type="search" enterkeyhint="search" placeholder="Search any topic" aria-label="Search articles" autocomplete="off" value="${esc(q)}"><div id="dl">${listBody()}</div>`;
+  const stuckCard = () => (stuck ? `<div class="card" id="dstuck"><p><b>${esc(stuck.title)}</b></p><p>${esc(stuck.name)} only sent the start of this article. ${stuck.pay === 'free' ? '' : signed(stuck.source) ? 'You may need to sign in again.' : 'If you subscribe, sign in and it will play.'}</p><div class="row">${stuck.pay === 'free' ? '' : `<button class="pill sm" data-din="${esc(stuck.source)}">Sign in</button>`}<button class="ghost sm" data-dopen="1">Open the page</button><button class="ghost sm" data-dskip="1">Skip it</button></div></div>` : '');
+  function listBody() {
+    if (q.trim().length > 1) return stuckCard() + results();
     const picks = st.list || [], pool = st.pool || [], ts = topicOrder().filter(t => every().some(it => it.topic === t));
     if (topic && !ts.includes(topic)) topic = '';
     const chip = (t, l) => `<button class="chip" data-dt="${t}" aria-pressed="${topic === t}">${esc(l)}</button>`;
@@ -49,11 +58,9 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
         + (sort === 'pub' ? [...new Map(l.map(it => [it.source, byId.get(it.source)])).values()].filter(Boolean).sort(az).map(s => { const g = l.filter(it => it.source === s.id).sort((a, b) => b.time - a.time), k = topic + '|' + s.id, o = openPub.has(k); return `<div class="dgrp lib"><div class="fhead"><button class="caret" data-dpub="${k}" aria-expanded="${o}"><span class="tri" aria-hidden="true"${o ? ' style="transform:rotate(90deg)"' : ''}>›</span><span class="pub">${esc(s.name)}</span><span class="c">${g.length}</span></button></div>${o ? ul(g, { pub: false }) : ''}</div>`; }).join('')
           : ul(sort === 'new' ? l.sort((a, b) => b.time - a.time) : l));
     }
-    return `<div class="libhead"><h2>Discover</h2><button class="ghost sm" data-dpick="1">Sources</button></div>`
-      + (ts.length ? `<nav class="dnav" aria-label="Topics"><div class="chips">${chip('', 'For you')}${ts.map(t => chip(t, topics[t])).join('')}</div></nav>` : '')
+    return (ts.length ? `<nav class="dnav" aria-label="Topics"><div class="chips">${chip('', 'For you')}${ts.map(t => chip(t, topics[t])).join('')}</div></nav>` : '')
       + `<div class="dmeta"><span role="status" class="${bad ? 'err' : ''}">${busy ? 'Checking your publications…' : freeing ? 'Improving your picks…' : note || (st.at ? `Updated ${age(st.at)}` : '')}</span><button class="linkish" data-dscan="1"${busy ? ' disabled' : ''}>Refresh</button></div>`
-      + (stuck ? `<div class="card" id="dstuck"><p><b>${esc(stuck.title)}</b></p><p>${esc(stuck.name)} only sent the start of this article. ${stuck.pay === 'free' ? '' : signed(stuck.source) ? 'You may need to sign in again.' : 'If you subscribe, sign in and it will play.'}</p><div class="row">${stuck.pay === 'free' ? '' : `<button class="pill sm" data-din="${esc(stuck.source)}">Sign in</button>`}<button class="ghost sm" data-dopen="1">Open the page</button><button class="ghost sm" data-dskip="1">Skip it</button></div></div>` : '')
-      + body;
+      + stuckCard() + body;
   }
 
   // ---- setup: two short steps ----
@@ -85,7 +92,10 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
   function render() {
     const x = box.querySelector('.dnav .chips'), left = x ? x.scrollLeft : 0;
     box.hidden = false;
-    box.innerHTML = { setup1, setup2, sources: sourcesView, list: listView }[view]();
+    // The search box stays as it is, so typing and the keyboard survive a refresh.
+    const dl = view === 'list' && box.querySelector('#dl');
+    if (dl) dl.innerHTML = listBody();
+    else box.innerHTML = { setup1, setup2, sources: sourcesView, list: listView }[view]();
     const n = box.querySelector('.dnav .chips'); if (n) n.scrollLeft = left;
   }
   const go = v => { view = v; more = ''; render(); scrollTo(0, 0); };
@@ -191,7 +201,10 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
     if ((d.dgo || d.dlater) && !adding) { let it = at(d.dgo || d.dlater); if (it) { if (d.dlater) it = { ...it, later: true }; take(it, () => add(it, signed(it.source))); } }
   });
   box.addEventListener('change', e => { const id = e.target.dataset && e.target.dataset.dsrc; if (id) { flip('use', id, e.target.checked); changed = true; box.querySelector('#dsl').innerHTML = sourceList(); } });
-  box.addEventListener('input', e => { if (e.target.id === 'dfind') { find = e.target.value; box.querySelector('#dsl').innerHTML = sourceList(); } });
+  box.addEventListener('input', e => {
+    if (e.target.id === 'dq') { const was = q; q = e.target.value; more = ''; note = ''; render(); if (!was !== !q) scrollTo(0, 0); return; }
+    if (e.target.id === 'dfind') { find = e.target.value; box.querySelector('#dsl').innerHTML = sourceList(); } });
+  box.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'dq') e.target.blur(); });   // puts the keyboard away
   render();
   return { wake() { if (st.ready && !busy && view === 'list' && (!st.pool || st.v !== version || Date.now() - (st.at || 0) > STALE)) scan(); }, stats: () => st.stats };
 }

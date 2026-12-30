@@ -51,6 +51,11 @@ const first = await page.textContent(`${D} li.r .t`);
 await page.click(`${D} li.r .more`); await snap('7b-actions'); await page.click('[data-dno]'); assert.ok(!(await text()).includes(first));
 await page.click(`${D} li.r .more`); const hid = (await page.$$eval('.dgrp', x => x.find(e => e.querySelector('li.r')).querySelector('.pub').textContent)); await page.click('[data-dhide]'); await has(/is off/); await page.click('[data-dpub]'); assert.ok(!(await page.$$eval('.pub', x => x.map(e => e.textContent))).includes(hid));
 await page.click(`${D} li.r .more`); await page.click('[data-dlater]'); await has(/Added to your readings/); assert.ok(!(await seen('#reader')));
+// Search: as you type, keeps the box, says so when nothing matches, and clears back.
+await page.fill('#dq', 'telescope'); const hits = await page.$$eval(`${D} li.r .t`, x => x.map(e => e.textContent)); assert.ok(hits.length > 5 && hits.every(h => /telescopes/.test(h)), `${hits.length}`); assert.equal(await count('.dnav'), 0); await snap('12-search');
+await page.fill('#dq', 'telescopes qqqq'); await has(/Closest matches/); assert.equal(await page.evaluate(() => document.activeElement.id), 'dq');
+await page.fill('#dq', 'zzzz'); await has(/No recent articles on "zzzz"/); await snap('13-none');
+await page.click('[data-dpick]'); await page.click('[data-dback]'); assert.equal(await page.inputValue('#dq'), 'zzzz'); await page.fill('#dq', ''); assert.equal(await count('.dnav'), 1);
 // Sources: groups closed, search, sign-ins, not working.
 await page.click('[data-dpick]'); assert.equal(await count('.srow'), 0); assert.equal(await count('[data-dgrp]'), 10); await snap('8-sources');
 await page.click('[data-dgrp=business]'); assert.ok(await count('.srow') >= 6); await snap('9-group');

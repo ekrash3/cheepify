@@ -1,5 +1,5 @@
 {
-"version": 4,
+"version": 5,
 "topics": {"world":"World","us":"US and politics","business":"Business","science":"Science","tech":"Technology","history":"History","ideas":"Ideas","culture":"Culture","life":"Life and style","health":"Health"},
 "sources": [
 {"id":"nytimes","name":"The New York Times","site":"nytimes.com","pay":"paid","feeds":[{"topic":"world","url":"https://rss.nytimes.com/services/xml/rss/nyt/World.xml","checked":true},{"topic":"us","url":"https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml","checked":true},{"topic":"science","url":"https://rss.nytimes.com/services/xml/rss/nyt/Science.xml","checked":true},{"topic":"business","url":"https://rss.nytimes.com/services/xml/rss/nyt/Business.xml","checked":true},{"topic":"tech","url":"https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml"},{"topic":"culture","url":"https://rss.nytimes.com/services/xml/rss/nyt/Arts.xml"},{"topic":"health","url":"https://rss.nytimes.com/services/xml/rss/nyt/Well.xml"},{"topic":"ideas","url":"https://rss.nytimes.com/services/xml/rss/nyt/Magazine.xml"}]},
