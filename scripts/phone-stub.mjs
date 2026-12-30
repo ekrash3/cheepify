@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as pw from 'playwright';
 export const shot = process.argv.includes('--shot') ? process.argv[process.argv.indexOf('--shot') + 1] : '';
-export async function phone({ height = 844, scheme = 'light' } = {}) {
+export async function phone({ height = 844, scheme = 'light', motion = false } = {}) {
   const root = path.resolve('app'), types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/json' };
   const srv = http.createServer((q, r) => {
     const f = path.join(root, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'));
@@ -14,7 +14,7 @@ export async function phone({ height = 844, scheme = 'light' } = {}) {
   }).listen(0);
   await new Promise(ok => srv.once('listening', ok));
   const b = await (process.env.ENGINE === 'chromium' ? pw.chromium : pw.webkit).launch();
-  const page = await (await b.newContext({ viewport: { width: 390, height }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: scheme, serviceWorkers: 'block' })).newPage();
+  const page = await (await b.newContext({ viewport: { width: 390, height }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: scheme, reducedMotion: motion ? 'no-preference' : 'reduce', serviceWorkers: 'block' })).newPage();
   page.setDefaultTimeout(20000);
   const errs = []; page.on('pageerror', e => errs.push(e.message));
   await page.addInitScript(() => {
@@ -27,7 +27,7 @@ export async function phone({ height = 844, scheme = 'light' } = {}) {
       addListener: async () => ({ remove() {} }),
       voices: async () => ({ voices: [{ id: 'kokoro:af_hazel', name: 'Hazel', lang: 'en-US', quality: 3, backend: 'kokoro' }, { id: 'kokoro:af_heart', name: 'Heart', lang: 'en-US', quality: 3, backend: 'kokoro' }], kokoro: { status: 'ready' } }),
       scanFeeds: async ({ feeds }) => { const urls = feeds.map(f => f.urls[0]); T.hbr = `https://pub${urls.findIndex(u => /harvardbusiness/.test(u))}.test/`; T.scans = (T.scans || 0) + 1; if (T.offline) return { ms: 5, feeds: urls.map(url => ({ url, error: "couldn't connect", items: [] })) }; return { ms: 900, feeds: urls.map((url, k) => (/historytoday/.test(url) ? { url, error: 'answered 403', items: [] } : { url, error: '', items: [0, 1, 2, 3].map(i => ({ title: i === 0 && /hbr|harvard/.test(url) ? 'How firms win a cost strategy when rivals copy them' : `Inside ${['rivers', 'telescopes', 'elections', 'painting', 'vaccines'][(k + i) % 5]} at place${k}x${i}: person${k}x${i} explains reason${k}x${i}`, url: `https://pub${k}.test/a${i}?utm_source=rss`, summary: 'A clear look at what happened, who it matters to and what experts expect to come next in this field.', time: Date.now() - (i + k % 5) * 36e5 * 5 })) })) }; },
-      haptic: async ({ style }) => { (T.felt = T.felt || []).push(style); }, forgetSite: async () => {},
+      haptic: async ({ style }) => { if (style !== 'prepare') (T.felt = T.felt || []).push(style); }, forgetSite: async () => {},
       openSite: async o => { T.site = o; return T.addPage ? { added: true, url: 'https://x.test/p', html: `<article><h1>From the page</h1><p>${'Words on a page people can read aloud today. '.repeat(60)}</p></article>` } : { added: false, html: '', url: o.url }; },
       loadSignedIn: async o => { T.signedLoads = (T.signedLoads || 0) + 1; const c = T.cut; T.cut = false; try { return await speech.fetchPage(o); } finally { T.cut = c; } },
       checkFree: async ({ urls }) => { T.checked = (T.checked || 0) + urls.length; await new Promise(k => setTimeout(k, T.slowFree || 0)); return { ms: 100, pages: urls.map((u, i) => (u.startsWith(T.hbr) ? { free: '', words: 0, code: 403 } : i % 4 === 0 ? { free: 'yes', words: 1050, code: 200 } : i % 4 === 1 ? { free: 'no', words: 0, code: 200 } : i % 4 === 2 ? { free: '', words: 700, code: 200 } : { free: '', words: 0, code: 403 })) }; },

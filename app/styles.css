@@ -298,8 +298,39 @@ pre.lic{white-space:pre-wrap;font:12px/1.5 ui-monospace,monospace;overflow-wrap:
 .native #home[data-tab=settings]>:not(#setbox,#status,#ptr,.foot){display:none!important}
 .native #status:empty{display:none}
 .native #setbox{border:0}.native #setbox>h2,.native #nbh{font-size:30px}
-.native button{transition:transform .12s ease,opacity .12s ease,background-color .15s ease}
-.native :is(.pill,.ghost,.chip,.ib,.as-btn):active{transform:scale(.95);opacity:.75}
-@media (prefers-reduced-motion:no-preference){.native #reader:not([hidden]){animation:push-in .26s cubic-bezier(.2,.8,.2,1)}.native .sheet:not([hidden]) .sin{animation:sheet-in .28s cubic-bezier(.2,.8,.2,1)}}
-@keyframes push-in{from{transform:translateX(18%);opacity:0}}
-@keyframes sheet-in{from{transform:translateY(40%)}}
+/* Movement. Presses go in fast and spring back; screens and sheets use the system's own curve. */
+.native{--out:cubic-bezier(.32,.72,0,1);--spring:cubic-bezier(.34,1.56,.64,1)}
+.native button,.native .as-btn{transition:transform .32s var(--spring),opacity .2s ease,background-color .2s ease,color .2s ease,border-color .2s ease}
+.native :is(.pill,.ghost,.chip,.ib,.as-btn,.more,.x):active{transform:scale(.93);opacity:.8;transition-duration:.07s}
+.native :is(.ib.play,.ib.mpp):active{transform:scale(.88)}
+.native .tabbar button:active svg{transform:scale(.86)}.native .tabbar svg{transition:transform .3s var(--spring)}
+.native :is(.lib .open,.lib .caret,.dsec,.mopen){transition:background-color .35s ease,opacity .25s ease;border-radius:10px}
+.native :is(.lib .open,.lib .caret,.dsec,.mopen):active{background:var(--card);opacity:.7;transform:none;transition-duration:.05s}
+.native .bar i,.native .mline i{transition:width .4s var(--out)}
+.native .ck input{transition:transform .3s var(--spring)}.native .ck:active input{transform:scale(.85)}
+.lib.leaving{position:fixed;z-index:3;margin:0;pointer-events:none;background:var(--bg)}
+.skel li{display:grid;gap:10px;padding:18px 0;border-bottom:1px solid var(--line)}.skel i{height:14px;border-radius:7px;background:var(--line);width:92%}.skel i:nth-child(2){width:64%}.skel i:nth-child(3){height:10px;width:38%}
+/* Sheets stay laid out and slide both ways, so a quick second tap turns them round mid-way. */
+.native .sheet{background:rgb(0 0 0/calc(.42*var(--dim,1)));transition:background-color .3s ease,visibility 0s}
+.native .sheet[hidden]{display:flex!important;visibility:hidden;background:#0000;pointer-events:none;transition:background-color .28s ease,visibility 0s .3s}
+.native .sin{transition:transform .38s var(--out);position:relative;padding-top:26px;overscroll-behavior:contain}
+.native .sheet[hidden] .sin{transform:translateY(102%);transition:transform .28s cubic-bezier(.4,0,1,1)}
+.native .sin::before{content:"";position:absolute;top:9px;left:50%;width:38px;height:5px;margin-left:-19px;border-radius:3px;background:var(--line)}
+.native #ksheet .sin::before,.native #locksheet .sin::before{display:none}
+/* The reader pushes in over the list and pops back off it, or rises from the mini player. */
+::view-transition{pointer-events:none}
+::view-transition-group(root),::view-transition-old(root),::view-transition-new(root){animation-duration:.38s;animation-timing-function:cubic-bezier(.32,.72,0,1);mix-blend-mode:normal}
+[data-nav=push]::view-transition-old(root),[data-nav=rise]::view-transition-old(root){animation-name:vt-under-out}
+[data-nav=pop]::view-transition-new(root),[data-nav=fall]::view-transition-new(root){animation-name:vt-under-in}
+[data-nav=push]::view-transition-new(root){animation-name:vt-over-in;box-shadow:0 0 30px #0003}[data-nav=pop]::view-transition-old(root){animation-name:vt-over-out;z-index:2;box-shadow:0 0 30px #0003}
+[data-nav=rise],[data-nav=fall]{--dx:0}
+[data-nav=rise]::view-transition-new(root){animation-name:vt-rise}[data-nav=fall]::view-transition-old(root){animation-name:vt-fall;z-index:2}
+@keyframes vt-over-in{from{transform:translateX(100%)}}@keyframes vt-over-out{to{transform:translateX(100%)}}
+@keyframes vt-under-out{to{transform:translateX(var(--dx,-28%));filter:brightness(.85)}}@keyframes vt-under-in{from{transform:translateX(var(--dx,-28%));filter:brightness(.85)}}
+@keyframes vt-rise{from{transform:translateY(100%)}}@keyframes vt-fall{to{transform:translateY(100%)}}
+@media (prefers-reduced-motion:no-preference){
+.native details[open]>:not(summary),.native #addbox:not([hidden]),.native .card:not([hidden]):not(.sheet *),.native #status:not(:empty),.native .sleeprow:not([hidden]),.native #pndone:not([hidden]),.native .lib .act{animation:ease-down .28s var(--out)}
+.skel li{animation:breathe 1.3s ease-in-out infinite alternate}.skel li:nth-child(2n){animation-delay:.2s}
+}
+@keyframes ease-down{from{opacity:0;transform:translateY(-8px)}}@keyframes breathe{from{opacity:.9}to{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.native .sheet[hidden]{display:none!important}}

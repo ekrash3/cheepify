@@ -3,7 +3,7 @@
 import { candidates, likesFrom, plan, markShown, markOut, cleanUrl, playable, toCheck, mostlyLocked, search } from './discover.js';
 
 const KEY = 'cheepify-discover', STALE = 4 * 36e5;
-export async function createDiscover({ plugin, box, readings, add, addPage, esc, buzz = () => {} }) {
+export async function createDiscover({ plugin, box, readings, add, addPage, esc, buzz = () => {}, slide = (el, k, f) => f(), flip: glide = (b, f) => f() }) {
   const { sources, topics, version } = await (await fetch('data/sources.json')).json();
   const byId = new Map(sources.map(s => [s.id, s]));
   let st = {}; try { st = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* start fresh */ }
@@ -60,7 +60,7 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
     }
     return (ts.length ? `<nav class="dnav" aria-label="Topics"><div class="chips">${chip('', 'For you')}${ts.map(t => chip(t, topics[t])).join('')}</div></nav>` : '')
       + `<div class="dmeta"><span role="status" class="${bad ? 'err' : ''}">${busy ? 'Checking your publications…' : freeing ? 'Improving your picks…' : note || (st.at ? `Updated ${age(st.at)}` : '')}</span><button class="linkish" data-dscan="1"${busy ? ' disabled' : ''}>Refresh</button></div>`
-      + stuckCard() + body;
+      + stuckCard() + (busy && !every().length ? `<ul class="lib skel" aria-hidden="true">${'<li><i></i><i></i><i></i></li>'.repeat(6)}</ul>` : '') + body;
   }
 
   // ---- setup: two short steps ----
@@ -94,11 +94,11 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
     box.hidden = false;
     // The search box stays as it is, so typing and the keyboard survive a refresh.
     const dl = view === 'list' && box.querySelector('#dl');
-    if (dl) dl.innerHTML = listBody();
+    if (dl) glide(dl, () => { dl.innerHTML = listBody(); });
     else box.innerHTML = { setup1, setup2, sources: sourcesView, list: listView }[view]();
     const n = box.querySelector('.dnav .chips'); if (n) n.scrollLeft = left;
   }
-  const go = v => { view = v; more = ''; render(); scrollTo(0, 0); };
+  const go = (v, from) => slide(box, from || 'right', () => { view = v; more = ''; render(); scrollTo(0, 0); });
   const say = (t, err) => { note = t; bad = !!err; render(); };
 
   async function scan() {
@@ -172,9 +172,13 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
     if (d.dtop) { flip('topics', d.dtop, (st.topics || {})[d.dtop] ? null : true); changed = true; b.setAttribute('aria-pressed', !!(st.topics || {})[d.dtop]); return; }
     if (d.duse) { flip('subs', d.duse, (st.subs || {})[d.duse] ? null : true); b.setAttribute('aria-pressed', !!st.subs[d.duse]); return; }
     if (d.dnext) return go('setup2');
-    if (d.dprev) return go('setup1');
-    if (d.don) { st.ready = true; save(); go('list'); return scan(); }
-    if (d.dt != null) { topic = d.dt; more = ''; render(); scrollTo(0, 0); const c = box.querySelector('.dnav [aria-pressed=true]'); if (c) c.scrollIntoView({ inline: 'center', block: 'nearest' }); return; }
+    if (d.dprev) return go('setup1', 'left');
+    if (d.don) { st.ready = true; save(); return slide(box, 'right', () => { view = 'list'; render(); scrollTo(0, 0); scan(); }); }
+    if (d.dt != null) {
+      if (d.dt === topic) { scrollTo({ top: 0, behavior: 'smooth' }); return; }
+      const ts = ['', ...topicOrder()];
+      return slide(() => box.querySelector('#dl'), ts.indexOf(d.dt) > ts.indexOf(topic) ? 'right' : 'left', () => { topic = d.dt; more = ''; render(); scrollTo(0, 0); const c = box.querySelector('.dnav [aria-pressed=true]'); if (c) c.scrollIntoView({ inline: 'center', block: 'nearest' }); });
+    }
     if (d.dpub) { if (!openPub.delete(d.dpub)) openPub.add(d.dpub); return render(); }
     if (d.dsort) { sort = d.dsort; return render(); }
     if (d.dallp) { allPicks = !allPicks; return render(); }
@@ -182,8 +186,8 @@ export async function createDiscover({ plugin, box, readings, add, addPage, esc,
     if (d.dscan) return scan();
     if (d.dpick) { changed = false; find = ''; return go('sources'); }
     if (d.dshow) { show = d.dshow; return render(); }
-    if (d.dgrp) { if (!open.delete(d.dgrp)) open.add(d.dgrp); return render(); }
-    if (d.dback) { go('list'); if (changed) scan(); return; }
+    if (d.dgrp) { if (!open.delete(d.dgrp)) open.add(d.dgrp); const l = box.querySelector('#dsl'); return glide(l, () => { l.innerHTML = sourceList(); }); }
+    if (d.dback) { slide(box, 'left', () => { view = 'list'; more = ''; render(); scrollTo(0, 0); if (changed) scan(); }); return; }
     if (d.dskip && stuck) { const it = stuck; stuck = null; drop(it, 'skip'); return render(); }
     if (d.dno) { const it = at(d.dno); if (it) { if (stuck && stuck.url === it.url) stuck = null; drop(it, 'no'); render(); } return; }
     if (d.dhide) { const s = byId.get(d.dhide); flip('use', s.id, false); cut(x => x.source !== s.id); more = ''; save(); return say(`${esc(s.name)} is off. Turn it back on under Sources.`); }

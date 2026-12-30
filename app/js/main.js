@@ -9,6 +9,7 @@ import { groupNotes, notebookMarkdown, readingMarkdown, notePct } from './notebo
 import { planRange, estimate, sentenceAt, timeOf, renderSegment, splitParts, segKey, cacheGet, cachePut } from './locked.js';
 import { webFs, nativeFs, webFolderSupported } from './library-fs.js';
 import { createDiscover } from './discover-ui.js';
+import { startMotion, nav, slide, flip, pop, popOnChange, shake, dragSheets } from './motion.js';
 import { synth, createDeviceEngine, createKokoroEngine, kokoroSupported, loadKokoro, kokoroGenerate, kokoroStats, resetKokoro, KOKORO_VOICES, KOKORO_DEFAULT_VOICE, mixVoice, partnerVoice, NATIVE, nativePlugins, nativeVoices, createNativeEngine } from './speech.js';
 
 const $ = id => document.getElementById(id);
@@ -26,7 +27,15 @@ const IDLE_NOTE = NATIVE ? 'Keeps reading when you lock your phone.'
   : 'Keep this tab open while listening.';
 if (NATIVE) document.documentElement.classList.add('native');
 // A small tap you can feel. Safari has no vibration, so the iPhone app does it natively.
-const buzz = (style = 'light') => { if (nat) nat.plugin.haptic({ style }).catch(() => {}); else if (navigator.vibrate) navigator.vibrate(10); };
+// One tap makes one tap: a second within 40 ms is dropped unless it says how something went.
+let buzzed = 0;
+const buzz = (style = 'light', strength = 1) => {
+  if (!nat) { if (navigator.vibrate) navigator.vibrate(10); return; }
+  const now = performance.now();
+  if (prefs.nohaptics || (now - buzzed < 40 && !/success|warning|error/.test(style))) return;
+  buzzed = now;
+  nat.plugin.haptic({ style, strength }).catch(() => {});
+};
 
 // ---------- prefs ----------
 const PKEY = 'cheepify.prefs';
@@ -133,7 +142,7 @@ function renderLib() {
   const newBtn = '<li class="newf"><button class="ghost sm" data-new="1">+ New folder</button></li>';
   // Only touch the DOM when what's shown changed: background syncs refresh often, and a rebuild
   // mid-tap swallows the tap and replays animations.
-  const put = html => { if (shownHtml !== html) { $('lib').innerHTML = html; shownHtml = html; } };
+  const put = html => { if (shownHtml !== html) { flip($('lib'), () => { $('lib').innerHTML = html; }); shownHtml = html; } };
   if (!lib.length && !folders.length) { $('showdonew').hidden = true; put('<li class="empty">Nothing yet. Add a reading above.</li>'); return; }
   // Completed readings are hidden unless "Show completed" is on.
   const nDone = lib.filter(d => d.done).length;
@@ -574,21 +583,31 @@ async function applyText(r) {
   if (was) play();
 }
 
-function showReader() {
+let risen = false;   // came up from the mini player, so it goes back down to it
+function showReader(up) {
+  risen = !!up;
+  if (NATIVE && !readerOn) tabTop[tab] = scrollY;
   readerOn = true;
-  $('nb').hidden = true; $('home').hidden = true; $('reader').hidden = false; $('player').hidden = false; $('mini').hidden = true;
   if (nat && doc) nat.plugin.setOpen({ open: true }).catch(() => {});
-  window.scrollTo(0, 0); mark(true); setTimeout(() => mark(true), 80);
+  nav(up ? 'rise' : 'push', () => {
+    if (!readerOn) return;
+    $('nb').hidden = true; $('home').hidden = true; $('reader').hidden = false; $('player').hidden = false; $('mini').hidden = true; $('tabbar').hidden = true;
+    window.scrollTo(0, 0); mark('now'); setTimeout(() => mark(true), 80);
+  });
 }
 // Back to the library. The reading stays loaded (and keeps playing); the mini player shows it.
 function showLibrary(quiet) {
   readerOn = false;
-  if (tab === 'notes') setTab('library', true);
-  $('reader').hidden = true; $('player').hidden = true; $('home').hidden = false;
-  $('reader').style.transform = '';
   if (!$('tocsheet').hidden) $('tocsheet').hidden = true;
   if (nat && doc && !quiet) nat.plugin.setOpen({ open: false }).catch(() => {});
-  updateMini(); refresh(); window.scrollTo(0, 0);
+  const swap = () => {
+    if (readerOn) return;
+    if (tab === 'notes') setTab('library', true);
+    $('reader').hidden = true; $('player').hidden = true; $('home').hidden = false;
+    $('reader').style.transform = '';
+    updateMini(); window.scrollTo(0, (NATIVE && !quiet && tabTop[tab]) || 0); refresh();
+  };
+  if (quiet) swap(); else nav(risen && !$('reader').style.transform ? 'fall' : 'pop', swap);
 }
 // Stop and unload: the mini player's close button, or the reading was removed.
 function closeDoc() {
@@ -604,8 +623,15 @@ let tab = 'library';
 const tabTop = {};
 function setTab(t, quiet) {
   if (!NATIVE) return;
-  const same = t === tab;
+  const same = t === tab, order = ['library', 'discover', 'notes', 'settings'], from = order.indexOf(tab);
   if (!same && !readerOn) tabTop[tab] = scrollY;
+  if (!quiet) {
+    pop($('tabbar').querySelector(`[data-tab=${t}] svg`), 0.8);
+    if (!same) { slide($(t === 'notes' ? 'nb' : 'home'), order.indexOf(t) > from ? 'right' : 'left', () => showTab(t)); return; }
+  }
+  showTab(t, quiet, same);
+}
+function showTab(t, quiet, same) {
   tab = t;
   $('tabbar').querySelectorAll('button').forEach(b => { if (b.dataset.tab === t) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   if (t !== 'notes') { $('home').dataset.tab = t; setOpen = t === 'settings'; renderPanels(); }
@@ -635,7 +661,7 @@ function updateMini() {
   $('mppath').setAttribute('d', playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M8 5v14l11-7z');
   $('mpp').setAttribute('aria-label', playing ? 'Pause' : 'Play');
 }
-$('mopen').onclick = () => { if (doc) showReader(); };
+$('mopen').onclick = () => { if (doc) showReader(true); };
 $('mpp').onclick = () => playing ? pause() : play();
 $('mclose').onclick = closeDoc;
 function mark(scroll) {
@@ -649,7 +675,7 @@ function mark(scroll) {
   $('left').textContent = m < 1 ? 'under a minute left' : m + ' min left';
   if (scroll && readerOn && spans[cur]) {
     const r = spans[cur].getBoundingClientRect(), bot = innerHeight - $('player').offsetHeight - 20;
-    if (r.top < 20 || r.bottom > bot) spans[cur].scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+    if (r.top < 20 || r.bottom > bot) spans[cur].scrollIntoView({ block: 'center', behavior: scroll === 'now' || matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
   }
   queuePos();
 }
@@ -663,10 +689,11 @@ function finished() {
   ended = doc ? doc.id : '';
   const d = doc && lib.find(x => x.id === doc.id);
   $('pndone').hidden = !d || !!d.done;
+  if (readerOn && !document.hidden) buzz('success');
   pnote('Finished. Play starts it again.');
 }
 $('pndone').onclick = async () => {
-  $('pndone').hidden = true;
+  $('pndone').hidden = true; buzz('success');
   if (doc) { await store.patchReading(doc.id, { done: true, doneAt: Date.now() }); pnote('Marked complete. Turn on Show completed in your readings to see it.'); }
 };
 
@@ -1289,7 +1316,14 @@ function liveMediaSession() {
   for (const [a, f] of Object.entries(h)) try { navigator.mediaSession.setActionHandler(a, f); } catch {}
   try { navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'; } catch {}
 }
-$('seek').addEventListener('input', e => { cur = +e.target.value; mark(); });
+// Dragging the position clicks past every 5%, and more firmly past each chapter.
+$('seek').addEventListener('input', e => {
+  const was = cur; cur = +e.target.value; mark();
+  if (!nat || was === cur) return;
+  const crossed = [...$('ticks').children].some(i => { const at = parseFloat(i.style.left) / 100 * (S.length - 1); return (was < at) !== (cur < at); });
+  const step = v => Math.floor(20 * v / Math.max(1, S.length - 1));
+  if (crossed) buzz('rigid', 0.7); else if (step(was) !== step(cur)) buzz('selection');
+});
 $('seek').addEventListener('change', e => jump(+e.target.value));
 
 // ---------- speed + voices ----------
@@ -1298,7 +1332,9 @@ function showRate() { $('rate').textContent = (+effRate().toFixed(2)) + '×'; if
 function setRate(d) {
   const list = RATES.filter(r => r <= (lk ? 3 : engine().maxRate));
   let i = list.findIndex(r => r >= effRate() - 0.001); if (i < 0) i = list.length - 1;
+  const top = i + d >= list.length || i + d < 0;
   i = Math.max(0, Math.min(list.length - 1, i + d));
+  if (nat) { if (top) { buzz('rigid', 0.6); shake($('rate')); } else { buzz('selection'); pop($('rate'), 0.85); } }
   prefs.rate = list[i]; savePrefs(); showRate();
   engine().setRate(effRate());
   if (lk) { lkAudio.playbackRate = effRate(); return; }
@@ -1426,6 +1462,10 @@ $('copydebug').onclick = async () => {
   $('copydebugnote').textContent = ok ? 'Copied. Paste it into your message.' : "Couldn't copy here.";
   window.__debugInfo = t;
 };
+if ($('hapticck')) {
+  $('hapticck').checked = !prefs.nohaptics;
+  $('hapticck').onchange = () => { prefs.nohaptics = !$('hapticck').checked; savePrefs(); buzz('medium'); };
+}
 if ($('kdebugck')) {
   $('kdebugck').checked = !!prefs.kdebug;
   $('kdebugck').onchange = () => { prefs.kdebug = $('kdebugck').checked; savePrefs(); showKdebug(); };
@@ -1830,8 +1870,8 @@ $('nblist').addEventListener('click', async e => {
   const t = e.target.closest('[data-nbj],[data-nbo],[data-nbx],[data-nbe],[data-nbd],[data-nbs],[data-nbc]');
   if (!t) return;
   const d = t.dataset;
-  if (d.nbj) { const at = +d.at; nbEdit = null; await openDoc(d.nbj); $('nb').hidden = true; jump(at); }
-  else if (d.nbo) { nbEdit = null; await openDoc(d.nbo); $('nb').hidden = true; }
+  if (d.nbj) { const at = +d.at; nbEdit = null; await openDoc(d.nbj); jump(at); }
+  else if (d.nbo) { nbEdit = null; await openDoc(d.nbo); }
   else if (d.nbx === 'r') {
     const r = lib.find(x => x.id === d.r);
     if (r) download(`${safeName(r.title)} - notes.md`, readingMarkdown(r, nbAll.filter(n => n.readingId === r.id).sort((a, b) => a.at - b.at)), 'text/markdown');
@@ -2181,16 +2221,29 @@ async function addArticle(it, page) {
   return addReading(it.title || r.title, r.paras, 'link', it.url || page.url, { open: !it.later });
 }
 const discover = nat ? await createDiscover({
-  plugin: nat.plugin, box: $('discover'), esc, buzz, readings: () => store.listReadings(),
+  plugin: nat.plugin, box: $('discover'), esc, buzz, slide, flip, readings: () => store.listReadings(),
   add: async (it, signedIn) => addArticle(it, await (signedIn ? nat.plugin.loadSignedIn({ url: it.url }) : nat.plugin.fetchPage({ url: it.url }).catch(() => nat.plugin.loadSignedIn({ url: it.url })))),
   addPage: (it, page) => addArticle({ ...it, shown: true }, page),
 }).catch(e => { console.error(e); return null; }) : null;
 if (nat) {
   setTab('library', true); updateMini();
-  // Taps you can feel, kept to moments that mean something: choices, play, and things done.
-  const FEEL = [['.tabbar button,.caret,.chip,.seg button,.dsec,[data-min],[data-at],#smaller,#bigger,#mback,#mfwd', 'selection'], ['#play,#mpp', 'medium'], ['[data-done]', 'success'], ['.x.warn', 'warning'], ['.pill,[data-dgo],[data-dno],.open,.more', 'light']];
-  document.addEventListener('click', e => { const hit = !e.target.closest(':disabled') && FEEL.find(([q]) => e.target.closest(q)); if (hit) buzz(hit[1]); }, true);
-  document.addEventListener('change', e => { if (e.target.matches('input[type=checkbox],input[type=radio],select,.seek')) buzz('selection'); }, true);
+  // What a tap feels like, most particular first. Firm for play, a click for moving a step or picking
+  // one of several, soft for everything else. How something went (done, failed) is felt when it happens.
+  const FEEL = [
+    ['#pp,#mpp', 'medium'], ['.x.warn,#pdel', 'heavy', 0.8], ['[data-done]', 'success'],
+    ['#back15,#fwd15,#mback,#mfwd', 'rigid', 0.6], ['#rdown,#rup,#back,#pndone', ''],
+    ['.tabbar button,.caret,.chip,.seg button,.dsec,#prev,#next,#smaller,#bigger,.sheet [data-min],.sheet [data-at],.toc button,summary,article span[data-i]', 'selection'],
+    ['.pill', 'light'], ['.sheet button,button,.as-btn,a', 'soft', 0.7],
+  ];
+  document.addEventListener('pointerdown', e => { if (!prefs.nohaptics && e.target.closest('button,summary,label,select,input[type=range],article span')) nat.plugin.haptic({ style: 'prepare' }).catch(() => {}); }, { capture: true, passive: true });
+  document.addEventListener('click', e => { if (Date.now() < noClick || e.target.closest(':disabled')) return; const hit = FEEL.find(([q]) => e.target.closest(q)); if (hit && hit[1]) buzz(hit[1], hit[2]); }, true);
+  document.addEventListener('change', e => { if (e.target.matches('input[type=checkbox],input[type=radio],select')) buzz('selection'); }, true);
+  startMotion(); popOnChange($('ppath')); popOnChange($('mppath'));
+  // Closing by dragging down does what the sheet's own Close or Hide does. A note with words in it,
+  // and a question that needs an answer, stay.
+  const CLOSE = { sheet: () => !$('ntext').value.trim() && 'ncancel', pronsheet: () => 'pcancel', pmenu: () => 'pmcancel', skipsheet: () => 'skcancel', sleepsheet: () => 'sleepcancel', tocsheet: () => 'tocclose',
+    sumsheet: () => ($('sumhide').hidden ? !summing && 'sumcancel' : 'sumhide'), expsheet: () => ($('exhide').hidden ? !exporting && 'excancel' : 'exhide') };
+  dragSheets(sh => { const id = CLOSE[sh.id] && CLOSE[sh.id](); if (!id) return false; buzzed = performance.now(); $(id).click(); return true; }, buzz);
 }
 if (nat) {
   if (discover) discover.wake();
@@ -2407,12 +2460,13 @@ startLibrary();
     const t = e.touches[0];
     sw.dx = t.clientX - sw.x;
     if (Math.abs(t.clientY - sw.y) > 60) { sw = null; R.style.transform = ''; return; }
-    if (sw.dx > 0) R.style.transform = `translateX(${Math.min(sw.dx, innerWidth) * 0.6}px)`;
+    if ((sw.dx > 80) !== !!sw.past) { sw.past = sw.dx > 80; buzz(sw.past ? 'light' : 'soft', 0.8); }
+    if (sw.dx > 0) { R.style.transition = 'none'; R.style.transform = `translateX(${Math.min(sw.dx, innerWidth) * (nat ? 0.9 : 0.6)}px)`; }
   }, { passive: true });
   R.addEventListener('touchend', () => {
     if (!sw) return;
     const go = sw.dx > 80;
-    sw = null; R.style.transform = '';
-    if (go) $('back').click();
+    sw = null; R.style.transition = '';
+    if (go) { buzzed = performance.now(); $('back').click(); if (!NATIVE) R.style.transform = ''; } else R.style.transform = '';
   });
 }

@@ -6,17 +6,22 @@ import Capacitor
 /// (or to add a page from), and an unseen page load that uses the same sign-in. Cookies stay in
 /// this app's web storage on the phone; Cheepify never sees or stores a password.
 extension CheepifySpeech {
-    /// { style: selection | light | medium | success | warning | error }
+    /// { style: selection | soft | light | medium | rigid | heavy | success | warning | error, strength: 0...1 }
+    /// `prepare` wakes the motor when a finger lands, so the tap that follows is felt without a delay.
     @objc func haptic(_ call: CAPPluginCall) {
-        let style = call.getString("style") ?? "light"
+        let style = call.getString("style") ?? "light", strength = CGFloat(call.getDouble("strength") ?? 1)
         DispatchQueue.main.async {
             switch style {
             case "selection": Haptics.selection.selectionChanged(); Haptics.selection.prepare()
-            case "medium": Haptics.medium.impactOccurred(); Haptics.medium.prepare()
+            case "prepare": Haptics.selection.prepare(); Haptics.soft.prepare(); Haptics.light.prepare(); Haptics.medium.prepare()
+            case "soft": Haptics.soft.impactOccurred(intensity: strength)
+            case "medium": Haptics.medium.impactOccurred(intensity: strength)
+            case "rigid": Haptics.rigid.impactOccurred(intensity: strength)
+            case "heavy": Haptics.heavy.impactOccurred(intensity: strength)
             case "success": Haptics.notice.notificationOccurred(.success)
             case "warning": Haptics.notice.notificationOccurred(.warning)
             case "error": Haptics.notice.notificationOccurred(.error)
-            default: Haptics.light.impactOccurred(); Haptics.light.prepare()
+            default: Haptics.light.impactOccurred(intensity: strength)
             }
             call.resolve()
         }
@@ -66,6 +71,9 @@ extension CheepifySpeech {
 private enum Haptics {
     static let selection = UISelectionFeedbackGenerator()
     static let light = UIImpactFeedbackGenerator(style: .light)
+    static let soft = UIImpactFeedbackGenerator(style: .soft)
+    static let rigid = UIImpactFeedbackGenerator(style: .rigid)
+    static let heavy = UIImpactFeedbackGenerator(style: .heavy)
     static let medium = UIImpactFeedbackGenerator(style: .medium)
     static let notice = UINotificationFeedbackGenerator()
 }

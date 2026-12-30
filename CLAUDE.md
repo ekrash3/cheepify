@@ -31,6 +31,7 @@ npm run check:kokoro # the real Kokoro model: default voice, first play, MP3, lo
 npm run check:phone  # files from the computer to the phone, in the page with a stand-in iPhone and folder
 npm run check:summary # the iPhone summary in the page, with a stand-in for the phone and its model
 npm run check:discover # Discover in the page: scan, reasons, dismiss, sources, cut-off articles, offline
+npm run check:motion # iPhone movement and haptics in the page, with Reduce Motion off
 npm run check:ext    # the built extension in Chromium (after build:ext)
 npm run a11y         # axe-core audit; npm run perf (300-page PDF); npm run screenshots
 node scripts/open-big.mjs <big.pdf> --throttle 6   # open a big real PDF (Chromium with CPU throttling, WebKit iPhone): status timeline, never blocks

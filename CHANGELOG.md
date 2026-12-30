@@ -14,8 +14,8 @@
 
 **Feels like an iPhone app**
 - A tab bar: Readings, Discover, Notebook, Settings.
-- Haptics for tabs, playback, choices, dragging, and things finished or gone wrong.
-- Buttons answer a press, and the reader and sheets slide in.
+- Haptics on every control, each kind with its own feel: firm for play, a click for each step or choice, a clicking position bar with a firmer click at each chapter, and a distinct one for done, failed or the end of a range. Turn them off in Settings.
+- The reader pushes in and pops back to where the list was, or rises from the mini player. Tabs and topics slide. Sheets slide both ways and drag down to close. Rows close up when one leaves. All off with Reduce Motion.
 
 **Summaries**
 - iPhone with Apple Intelligence (iOS 26 and later): **Summary** under a reading's title makes a 5, 10 or 20 minute version, talked through by two voices. Apple's model writes it on the phone, so it's free and nothing is uploaded. It's saved as its own reading, so Contents, the sleep timer, locked playback and audio export all work.
